@@ -13,7 +13,7 @@ Class ActionSet {
         Super::sendJsonResponse("success", "OwnerTeam Found", ["ownerteam"=>$ownerteam]);
     }
 	
-} 
+}  
 
 Class ValidateTables {
 	public static function tbcx(){
