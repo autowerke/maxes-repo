@@ -22,8 +22,21 @@
 <!-- HEADER TITLE & YEAR FILTER WITH OK BUTTON -->
 <div class="row mb-3 align-items-center">
     <div class="col-md-7">
-        <h4 class="foundry-title mb-0 font-weight-bold">Integrated Administration Management PLN Pusharlis</h4>
-        <p class="foundry-subtitle text-muted mb-0">IAM Intelligence & Knowledge Hub</p>
+        <div class="d-flex align-items-center">
+            <img src="logo_iampusharlis.jpeg"
+                alt="IAM Pusharlis Logo"
+                class="mr-3"
+                style="height: 35px; width: auto; object-fit: contain;">
+
+            <div>
+                <h4 class="foundry-title mb-0 font-weight-bold">
+                    Integrated Administration Management
+                </h4>
+                <p class="foundry-subtitle text-muted mb-0">
+                    IAM Intelligence & Knowledge Hub
+                </p>
+            </div>
+        </div>
     </div>
     <div class="col-md-5 text-right">
         <div class="d-inline-flex align-items-center bg-white border rounded px-2 py-1 shadow-sm">
