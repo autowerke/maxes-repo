@@ -175,7 +175,7 @@
                         <i class="fas fa-ellipsis-v fa-sm fa-fw"></i>
                     </button>
                     <div class="dropdown-menu dropdown-menu-right shadow animated--fade-in">
-                        <a class="dropdown-item" href="#" id="resetGraphZoom">Reset Zoom</a>
+                        <a class="dropdown-item" href="#" id="fullScreenGraphZoom">Full Screen</a>
                     </div>
                 </div>
             </div>
