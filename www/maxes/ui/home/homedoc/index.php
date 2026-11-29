@@ -4,7 +4,7 @@
 <head>
 	<meta charset="UTF-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1.0">
-	<title>SMT Executive Dashboard</title>
+	<title>IAM Pusharlis</title>
 	<?php include ("../../../applications/ui/ui.php"); ?>
 
 <body id="page-top" class="foundry-light-theme" xboset = "homedoc">
@@ -22,8 +22,8 @@
 <!-- HEADER TITLE & YEAR FILTER WITH OK BUTTON -->
 <div class="row mb-3 align-items-center">
     <div class="col-md-7">
-        <h4 class="foundry-title mb-0 font-weight-bold">PLN Pusharlis Enterprise Asset Management Dashboard</h4>
-        <p class="foundry-subtitle text-muted mb-0">IMS Document Intelligence & Knowledge Hub</p>
+        <h4 class="foundry-title mb-0 font-weight-bold">Integrated Administration Management PLN Pusharlis</h4>
+        <p class="foundry-subtitle text-muted mb-0">IAM Intelligence & Knowledge Hub</p>
     </div>
     <div class="col-md-5 text-right">
         <div class="d-inline-flex align-items-center bg-white border rounded px-2 py-1 shadow-sm">
