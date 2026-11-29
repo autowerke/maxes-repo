@@ -139,6 +139,28 @@
 										</table>
 									</div>
 								</div>
+								
+								<div class="row eatfix" style="border-top: 1px solid #e3e6f0; padding-top: 15px; margin-top: 15px;">
+									<div class="col-md-12">
+										<h6 class="text-primary font-weight-bold mb-3"><i class="fas fa-users mr-2"></i>Procedure Team Ownership & Affected Units</h6>
+									</div>
+									
+									<!-- Kolom Kiri: Owner Team -->
+									<div class="col-md-5">
+										<table class="tbldata" style="width: 100%;">
+											<tr>
+												<td style="width: 130px; font-weight: 600;">Owner Team</td>
+												<td>
+													<input type="text" data-attribute="ownerteam" data-lookup="team" data-type="upper" placeholder="Pilih Tim Penanggung Jawab...">
+												</td>
+											</tr>
+										</table>
+									</div>
+
+									<div class="col-md-7">
+										
+									</div>
+								</div>	
 
 								<!-- Bagian Audit Trail & Status -->
 								<div class="row eatfix" style="border-top: 1px solid #e3e6f0; padding-top: 15px; margin-top: 15px;">
