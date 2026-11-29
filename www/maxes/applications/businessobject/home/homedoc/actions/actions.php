@@ -3,8 +3,141 @@ require_once ("../../../eat.php");
 
 
 class Dashboard{
-    
-    
+
+public static function getOwnerTeamStackedDistribution() {
+    try {
+        $payload = Super::getParam("getOwnerTeamStackedDistribution");
+        $year = $payload["year"] ?? date('Y');
+        // Tangkap target tabel dari klik KPI Card (default ke 'procedures' jika kosong)
+        $targetTable = trim($payload["target_table"] ?? 'procedures');
+
+        // Validasi nama tabel untuk keamanan (mencegah SQL Injection)
+        $allowedTables = ['procedures', 'workinstr', 'docform'];
+        if (!in_array($targetTable, $allowedTables)) {
+            $targetTable = 'procedures';
+        }
+
+        $set = new Set();
+        $teamStatusMap = []; 
+
+        // Query dinamis berdasarkan tabel yang diklik di KPI Card
+        $rs = (new Set())->useTransactionManager()
+            ->MboSetRemote($targetTable)
+            ->where("YEAR(enterdate) = ?", $year)
+            ->MboRemote("ownerteam, status, COUNT(*) as total")
+            ->group("ownerteam, status")
+            ->getMboSet();
+
+        while ($row = $rs->fetch()) {
+            $team = trim($row['ownerteam'] ?? '');
+            if (empty($team)) $team = 'UNASSIGNED';
+
+            $st = strtolower(trim($row['status'] ?? 'draft'));
+            if ($st === 'active') {
+                $statusKey = 'active';
+            } elseif ($st === 'inactive') {
+                $statusKey = 'inactive';
+            } else {
+                $statusKey = 'in_progress';
+            }
+
+            $count = (int)($row['total'] ?? 0);
+
+            if (!isset($teamStatusMap[$team])) {
+                $teamStatusMap[$team] = ["active" => 0, "inactive" => 0, "in_progress" => 0];
+            }
+            $teamStatusMap[$team][$statusKey] += $count;
+        }
+
+        // Urutkan berdasarkan total terbanyak (ambil top 8)
+        uasort($teamStatusMap, function($a, $b) {
+            $totalA = $a['active'] + $a['inactive'] + $a['in_progress'];
+            $totalB = $b['active'] + $b['inactive'] + $b['in_progress'];
+            return $totalB - $totalA;
+        });
+        
+        $teamStatusMap = array_slice($teamStatusMap, 0, 8, true);
+
+        $teams = array_keys($teamStatusMap);
+        $activeCounts = [];
+        $inactiveCounts = [];
+        $inProgressCounts = [];
+
+        foreach ($teams as $t) {
+            $activeCounts[] = $teamStatusMap[$t]['active'];
+            $inactiveCounts[] = $teamStatusMap[$t]['inactive'];
+            $inProgressCounts[] = $teamStatusMap[$t]['in_progress'];
+        }
+
+        Super::sendJsonResponse("success", "Owner team status distribution loaded", [
+            "year" => $year,
+            "target_table" => $targetTable,
+            "teams" => $teams,
+            "series" => [
+                "active" => $activeCounts,
+                "inactive" => $inactiveCounts,
+                "in_progress" => $inProgressCounts
+            ]
+        ]);
+
+    } catch (Exception $e) {
+        Super::sendJsonResponse("error", $e->getMessage());
+    }
+}
+
+
+    public static function getKpiSummaryByYear() {
+        try {
+            $payload = Super::getParam("getKpiSummaryByYear");
+            $year = $payload["year"] ?? date('Y');
+
+            $set = new Set();
+            
+            // Modifikasi: $statusCondition diset default menjadi NULL
+            $getCountByYearAndStatus = function($tableName, $statusCondition = NULL) use ($set, $year) {
+                $query = (new Set())->useTransactionManager()->MboSetRemote($tableName);
+                
+                // Cek apakah status condition diisi atau NULL
+                if ($statusCondition === NULL) {
+                    // Jika NULL, hitung semua record berdasarkan tahun enterdate saja
+                    $query->where("YEAR(enterdate) = ?", $year);
+                } elseif (is_array($statusCondition)) {
+                    // Jika berupa array (misal: ['new', 'in_progress'])
+                    $placeholders = implode(',', array_fill(0, count($statusCondition), '?'));
+                    $params = array_merge([$year], $statusCondition);
+                    $query->where("YEAR(enterdate) = ? AND status IN ($placeholders)", ...$params);
+                } else {
+                    // Jika berupa string tunggal (misal: 'active')
+                    $query->where("YEAR(enterdate) = ? AND status = ?", $year, $statusCondition);
+                }
+
+                return $query->MboRemote("1")->getMboSet()->counts();
+            };
+
+            // 1. Contoh jika ingin menghitung SEMUA record procedures pada tahun tersebut (tanpa filter status)
+            // $totalProcCount = $getCountByYearAndStatus("procedures", NULL);
+
+            // Atau tetap menggunakan filter status sesuai kebutuhan KPI kartu di atas:
+            $activeProcCount = $getCountByYearAndStatus("procedures", null);
+            $activeWiCount   = $getCountByYearAndStatus("workinstr", null);
+            $activeFormCount = $getCountByYearAndStatus("docform", null);
+            $activeSkCount   = $getCountByYearAndStatus("teamdecree", null);
+            $openTicketCount = $getCountByYearAndStatus("docticket", null);//["new", "in_progress"]
+
+            Super::sendJsonResponse("success", "KPI summary by year loaded", [
+                "year" => $year,
+                "procedures_count" => $activeProcCount,
+                "workinstr_count" => $activeWiCount,
+                "docform_count" => $activeFormCount,
+                "teamdecree_count" => $activeSkCount,
+                "docticket_count" => $openTicketCount
+            ]);
+
+        } catch (Exception $e) {
+            Super::sendJsonResponse("error", $e->getMessage());
+        }
+    }
+        
     public static function getCategoryAndStatusDistribution() {
         try {
             $payload = Super::getParam("getCategoryAndStatusDistribution");
@@ -109,55 +242,47 @@ class Dashboard{
             $payload = Super::getParam("getFilteredDocumentTableData");
             $selectedManual = trim($payload["manualnum"] ?? 'DEFAULT');
             $clickedNodeId  = trim($payload["nodeid"] ?? ''); 
-            
-            // Parameter baru dari klik Stacked Bar Chart
-            $docTypeFilter  = trim($payload["doctype_filter"] ?? ''); // 'procedures', 'workinstr', 'docform'
+            $docTypeFilter  = trim($payload["doctype_filter"] ?? ''); // 'procedures', 'workinstr', 'docform', dll.
             $statusFilter   = trim($payload["status_filter"] ?? '');  // 'active', 'inactive', 'in_progress'
+            
+            // Parameter baru dari klik chart Records by Owner Team
+            $clickedTeam    = trim($payload["ownerteam"] ?? '');
 
             $records = [];
             $columns = [];
-            $targetTable = 'integmanual'; // Default
+            $targetTable = 'procedures'; // Default awal
 
-            // PRIORITAS 1: Jika user mengklik Node spesifik di Knowledge Graph
+            // 1. Tentukan target tabel berdasarkan interaksi user
             if (!empty($clickedNodeId)) {
-                if (strpos($clickedNodeId, 'MT-') === 0) {
+                // Deteksi tabel secara dinamis dari database/prefix fleksibel jika diperlukan,
+                // atau gunakan mapping prefix umum yang aman:
+                $firstDash = strpos($clickedNodeId, '-');
+                $prefix = $firstDash !== false ? substr($clickedNodeId, 0, $firstDash) : '';
+                
+                // Cek ke tabel mana prefix ini milik (atau fallback cek keberadaan record)
+                if ($prefix === 'MT' || strpos($clickedNodeId, 'MT') === 0) {
                     $targetTable = 'integmanual';
-                } elseif (strpos($clickedNodeId, 'PRC-') === 0) {
-                    $targetTable = 'procedures';
-                } elseif (strpos($clickedNodeId, 'WI-') === 0) {
-                    $targetTable = 'workinstr';
-                } elseif (strpos($clickedNodeId, 'FRM-') === 0) {
-                    $targetTable = 'docform';
+                } else {
+                    // Jika dari node selain manual, kita bisa cek di tabel aktif atau default ke procedures
+                    $targetTable = !empty($docTypeFilter) ? $docTypeFilter : 'procedures';
                 }
-            }
-            // PRIORITAS 2: Jika user mengklik Stacked Bar Chart (Filter berdasarkan Tipe Dokumen & Status)
-            elseif (!empty($docTypeFilter)) {
-                $targetTable = $docTypeFilter;
+            } elseif (!empty($docTypeFilter)) {
+                $targetTable = $docTypeFilter; 
             }
 
-            // Tentukan Manual Default jika bernilai DEFAULT atau kosong
-            if ($selectedManual === 'DEFAULT' || empty($selectedManual)) {
-                $activeManual = (new Set())->useTransactionManager()->MboSetRemote("integmanual")->where("status = ?", "active")->MboRemote("integmanualnum")->limit(1)->getMboSet()->fetch();
-                $selectedManual = trim($activeManual['integmanualnum'] ?? '');
-            }
-
-            // Ambil daftar procedure yang terikat ke Manual Terpilih (sebagai batasan hierarki SMT)
-            $itemSet = (new Set())->useTransactionManager()->MboSetRemote("integmanualitem")->where("integmanualnum = ?", $selectedManual)->MboRemote("proceduresnum")->getMboSet()->fetchData();
-            $procedureNums = array_filter(array_unique(array_column($itemSet, 'proceduresnum')));
-
-            // Helper untuk kondisi status query
+            // Helper untuk filter status secara aman
             $applyStatusFilter = function($query, $stFilter) {
                 if ($stFilter === 'active') {
                     $query->where("status = ?", "active");
                 } elseif ($stFilter === 'inactive') {
                     $query->where("status = ?", "inactive");
                 } elseif ($stFilter === 'in_progress') {
-                    $query->where("status IN ('draft', 'pending', 'in_progress')");
+                    $query->where("status IN ('draft', 'pending', 'in_progress', 'new')");
                 }
             };
 
             // ====================================================================
-            // EKsekusi Query Berdasarkan Target Tabel & Filter
+            // EKSEKUSI QUERY BERDASARKAN TARGET TABEL & OWNER TEAM
             // ====================================================================
 
             if ($targetTable === 'procedures') {
@@ -170,18 +295,16 @@ class Dashboard{
                     ["title" => "Owner Team", "data" => "ownerteam"],
                     ["title" => "Enter Date", "data" => "enterdate"]
                 ];
-
+                
                 $query = (new Set())->useTransactionManager()->MboSetRemote("procedures");
                 
                 if (!empty($clickedNodeId)) {
                     $query->where("proceduresnum = ?", $clickedNodeId);
                 } else {
-                    if (!empty($procedureNums)) {
-                        $query->whereIn("proceduresnum", $procedureNums);
-                    } else {
-                        $query->where("1 = 0");
+                    // Jika diklik dari grafik Owner Team, filter berdasarkan tim dan statusnya!
+                    if (!empty($clickedTeam)) {
+                        $query->where("ownerteam = ?", $clickedTeam);
                     }
-                    // Terapkan filter status dari Stacked Bar jika ada
                     if (!empty($statusFilter)) {
                         $applyStatusFilter($query, $statusFilter);
                     }
@@ -211,16 +334,14 @@ class Dashboard{
                     ["title" => "Owner Team", "data" => "ownerteam"],
                     ["title" => "Enter Date", "data" => "enterdate"]
                 ];
-
+                
                 $query = (new Set())->useTransactionManager()->MboSetRemote("workinstr");
-
+                
                 if (!empty($clickedNodeId)) {
                     $query->where("workinstrnum = ?", $clickedNodeId);
                 } else {
-                    if (!empty($procedureNums)) {
-                        $query->whereIn("proceduresnum", $procedureNums);
-                    } else {
-                        $query->where("1 = 0");
+                    if (!empty($clickedTeam)) {
+                        $query->where("ownerteam = ?", $clickedTeam);
                     }
                     if (!empty($statusFilter)) {
                         $applyStatusFilter($query, $statusFilter);
@@ -249,30 +370,24 @@ class Dashboard{
                     ["title" => "Doc Form Name", "data" => "docformname"],
                     ["title" => "Category", "data" => "category"],
                     ["title" => "Status", "data" => "status"],
+                    ["title" => "Owner Team", "data" => "ownerteam"],
                     ["title" => "Enter Date", "data" => "enterdate"]
                 ];
-
+                
                 $query = (new Set())->useTransactionManager()->MboSetRemote("docform");
-
+                
                 if (!empty($clickedNodeId)) {
                     $query->where("docformnum = ?", $clickedNodeId);
                 } else {
-                    // Cari work instructions yang terikat ke prosedur manual ini dulu untuk ambil docform
-                    $wiSet = (new Set())->useTransactionManager()->MboSetRemote("workinstr")->whereIn("proceduresnum", $procedureNums)->MboRemote("workinstrnum")->getMboSet()->fetchData();
-                    $wiNums = array_filter(array_unique(array_column($wiSet, 'workinstrnum')));
-
-                    if (!empty($wiNums)) {
-                        $query->whereIn("workinstrnum", $wiNums);
-                    } else {
-                        $query->where("1 = 0");
+                    if (!empty($clickedTeam)) {
+                        $query->where("ownerteam = ?", $clickedTeam);
                     }
-
                     if (!empty($statusFilter)) {
                         $applyStatusFilter($query, $statusFilter);
                     }
                 }
 
-                $rs = $query->MboRemote("docformnum, workinstrnum, docformidentifier, docformname, category, status, enterdate")->getMboSet();
+                $rs = $query->MboRemote("docformnum, workinstrnum, docformidentifier, docformname, category, status, ownerteam, enterdate")->getMboSet();
                 while ($row = $rs->fetch()) {
                     $records[] = [
                         "docformnum" => trim($row['docformnum']),
@@ -281,6 +396,7 @@ class Dashboard{
                         "docformname" => trim($row['docformname']),
                         "category" => trim($row['category']),
                         "status" => trim($row['status']),
+                        "ownerteam" => trim($row['ownerteam'] ?? '-'),
                         "enterdate" => date('Y-m-d', strtotime($row['enterdate']))
                     ];
                 }
@@ -296,6 +412,11 @@ class Dashboard{
                     ["title" => "Enter Date", "data" => "enterdate"]
                 ];
 
+                if ($selectedManual === 'DEFAULT' || empty($selectedManual)) {
+                    $activeManual = (new Set())->useTransactionManager()->MboSetRemote("integmanual")->where("status = ?", "active")->MboRemote("integmanualnum")->limit(1)->getMboSet()->fetch();
+                    $selectedManual = trim($activeManual['integmanualnum'] ?? '');
+                }
+
                 $rs = (new Set())->useTransactionManager()->MboSetRemote("integmanual")->where("integmanualnum = ?", $selectedManual)->MboRemote("integmanualnum, docidentifier, manualtitle, edition, status, enterdate")->getMboSet();
                 while ($row = $rs->fetch()) {
                     $records[] = [
@@ -309,7 +430,7 @@ class Dashboard{
                 }
             }
 
-            Super::sendJsonResponse("success", "Table schema & filtered data loaded", [
+            Super::sendJsonResponse("success", "Table schema & data loaded", [
                 "columns" => $columns,
                 "data" => $records
             ]);
@@ -608,6 +729,41 @@ class Dashboard{
             Super::sendJsonResponse("error", $e->getMessage());
         }
     }
+
+        public static function getManualDropdownListByYear() {
+        try {
+            $payload = Super::getParam("getManualDropdownListByYear");
+            $year = $payload["year"] ?? date('Y');
+
+            $set = new Set();
+            $manuals = [];
+
+            // Ambil manual yang enterdate-nya sesuai dengan tahun yang dipilih
+            $manualSet = $set->useTransactionManager()
+                ->MboSetRemote("integmanual")
+                ->where("YEAR(enterdate) = ?", $year)
+                ->MboRemote("integmanualnum, manualtitle, edition, status")
+                ->getMboSet();
+
+            while ($m = $manualSet->fetch()) {
+                $manuals[] = [
+                    "num" => trim($m['integmanualnum']),
+                    "title" => trim($m['manualtitle']),
+                    "edition" => trim($m['edition']),
+                    "status" => trim($m['status'])
+                ];
+            }
+
+            Super::sendJsonResponse("success", "Manual dropdown list by year loaded", [
+                "year" => $year,
+                "manuals" => $manuals
+            ]);
+
+        } catch (Exception $e) {
+            Super::sendJsonResponse("error", $e->getMessage());
+        }
+    }
+
     public static function getManualDropdownList() {
         try {
             $set = new Set();
