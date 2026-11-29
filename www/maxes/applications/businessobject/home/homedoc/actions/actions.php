@@ -331,12 +331,7 @@ class Dashboard{
         return $schemas[$targetTable] ?? $schemas['procedures'];
     }
     /**
-     * Helper 2: Query & Filter Builder Terpusat
-     * 
-     * @param string $targetTable Nama tabel target
-     * @param array $config Konfigurasi dari Helper 1 (berisi 'pk' dan 'select')
-     * @param array $payload Parameter request dari frontend
-     * @return object MboSet hasil eksekusi query
+     * Helper 2: Query & Filter Builder Terpusat (Sinkron dengan Doc Type & Owner Team)
      */
     private static function buildTableQuery($targetTable, $config, $payload) {
         $nodeId       = trim($payload["nodeid"] ?? '');
@@ -347,20 +342,28 @@ class Dashboard{
 
         $query = (new Set())->useTransactionManager()->MboSetRemote($targetTable);
 
+        // Helper filter status identik (active, inactive, in_progress)
+        $applyStatus = function($q, $st) {
+            if ($st === 'active') {
+                $q->where("LOWER(status) = ?", "active");
+            } elseif ($st === 'inactive') {
+                $q->where("LOWER(status) = ?", "inactive");
+            } elseif ($st === 'in_progress') {
+                $q->where("(LOWER(status) NOT IN ('active', 'inactive') OR status IS NULL)");
+            }
+        };
+
         // ====================================================================
         // KASUS 1: KLIK DARI KNOWLEDGE GRAPH NODE (Spesifik 1 Dokumen)
         // ====================================================================
         if (!empty($nodeId)) {
-            // Langsung menyasar Primary Key tabel tanpa terhalang filter tahun/status
             $query->where("{$config['pk']} = ?", $nodeId);
 
         // ====================================================================
-        // KASUS 2: TABEL INTEGMANUAL (Bila tidak ada nodeid spesifik)
+        // KASUS 2: TABEL INTEGMANUAL
         // ====================================================================
         } elseif ($targetTable === 'integmanual') {
             $manualTarget = (!empty($manualNum) && $manualNum !== 'DEFAULT') ? $manualNum : '';
-
-            // Jika DEFAULT atau kosong, ambil manual berstatus 'active'
             if (empty($manualTarget)) {
                 $activeManual = (new Set())->useTransactionManager()
                     ->MboSetRemote("integmanual")
@@ -374,37 +377,78 @@ class Dashboard{
             $query->where("integmanualnum = ?", $manualTarget);
 
         // ====================================================================
-        // KASUS 3: KLIK DARI KPI CARD / OWNER TEAM BAR / STATUS FILTER
+        // KASUS 3: KLIK DARI CHART "RECORDS BY OWNER TEAM"
+        // ====================================================================
+        } elseif (!empty($clickedTeam)) {
+            if (!empty($year)) $query->where("YEAR(enterdate) = ?", $year);
+            if ($clickedTeam === 'UNASSIGNED') {
+                $query->where("(ownerteam IS NULL OR ownerteam = '' OR ownerteam = 'UNASSIGNED')");
+            } else {
+                $query->where("ownerteam = ?", $clickedTeam);
+            }
+            if (!empty($statusFilter)) $applyStatus($query, $statusFilter);
+
+        // ====================================================================
+        // KASUS 4: KLIK DARI CHART "RECORDS BY DOC TYPE" (Terikat ke Manual!)
+        // ====================================================================
+        } elseif (!empty($statusFilter) && in_array($targetTable, ['procedures', 'workinstr', 'docform'])) {
+            // 1. Tentukan manual aktif
+            if ($manualNum === 'DEFAULT' || empty($manualNum)) {
+                $activeM = (new Set())->useTransactionManager()
+                    ->MboSetRemote("integmanual")
+                    ->where("status = ?", "active")
+                    ->MboRemote("integmanualnum")
+                    ->limit(1)
+                    ->getMboSet()
+                    ->fetch();
+                $manualNum = trim($activeM['integmanualnum'] ?? '');
+            }
+
+            // 2. Ambil list proceduresnum yang terikat ke manual ini
+            $itemSet = (new Set())->useTransactionManager()
+                ->MboSetRemote("integmanualitem")
+                ->where("integmanualnum = ?", $manualNum)
+                ->MboRemote("proceduresnum")
+                ->getMboSet()
+                ->fetchData();
+            $procNums = array_filter(array_unique(array_column($itemSet, 'proceduresnum')));
+
+            if (empty($procNums)) {
+                // Jika manual tidak punya relasi, kosongkan hasil
+                $query->where("1 = 0");
+            } else {
+                if ($targetTable === 'procedures') {
+                    $query->whereIn("proceduresnum", $procNums);
+                } elseif ($targetTable === 'workinstr') {
+                    $query->whereIn("proceduresnum", $procNums);
+                } elseif ($targetTable === 'docform') {
+                    // Cari WI yang menginduk ke prosedur manual ini
+                    $wiSet = (new Set())->useTransactionManager()
+                        ->MboSetRemote("workinstr")
+                        ->whereIn("proceduresnum", $procNums)
+                        ->MboRemote("workinstrnum")
+                        ->getMboSet()
+                        ->fetchData();
+                    $wiNums = array_filter(array_unique(array_column($wiSet, 'workinstrnum')));
+
+                    if (!empty($wiNums)) {
+                        $query->whereIn("workinstrnum", $wiNums);
+                    } else {
+                        $query->where("1 = 0");
+                    }
+                }
+                // Terapkan filter status yang diklik
+                $applyStatus($query, $statusFilter);
+            }
+
+        // ====================================================================
+        // KASUS 5: KLIK DARI KPI CARD / DEFAULT TAHUN
         // ====================================================================
         } else {
-            // 1. Filter Tahun enterdate
-            if (!empty($year)) {
-                $query->where("YEAR(enterdate) = ?", $year);
-            }
-
-            // 2. Filter Owner Team (khusus tabel yang memiliki kolom ownerteam)
-            if (!empty($clickedTeam) && in_array($targetTable, ['procedures', 'workinstr', 'docform'])) {
-                if ($clickedTeam === 'UNASSIGNED') {
-                    $query->where("(ownerteam IS NULL OR ownerteam = '' OR ownerteam = 'UNASSIGNED')");
-                } else {
-                    $query->where("ownerteam = ?", $clickedTeam);
-                }
-            }
-
-            // 3. Filter Status (Active, Inactive, atau In Progress)
-            if (!empty($statusFilter)) {
-                if ($statusFilter === 'active') {
-                    $query->where("LOWER(status) = ?", "active");
-                } elseif ($statusFilter === 'inactive') {
-                    $query->where("LOWER(status) = ?", "inactive");
-                } elseif ($statusFilter === 'in_progress') {
-                    // Mencakup semua status selain active & inactive (draft, revised, pending, new, dll)
-                    $query->where("(LOWER(status) NOT IN ('active', 'inactive') OR status IS NULL)");
-                }
-            }
+            if (!empty($year)) $query->where("YEAR(enterdate) = ?", $year);
+            if (!empty($statusFilter)) $applyStatus($query, $statusFilter);
         }
 
-        // Terapkan kolom yang di-SELECT dan return MboSet yang siap di-fetch
         return $query->MboRemote($config['select'])->getMboSet();
     }
     /**
