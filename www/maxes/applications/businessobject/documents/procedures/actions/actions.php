@@ -2,7 +2,125 @@
 require_once ("../../../eat.php");
 
 Class ActionSet {
+	public static function createTicket()
+	{
+		$tm = TransactionManager::getInstance();
+		$tm->beginTransaction();
 
+		try {
+			$payload = Super::getParam("createTicket");
+			
+			$recordid = $payload["recordid"] ?? null;
+			$docticketnum = $payload["newdocticketnum"] ?? null;
+			$description = $payload["newdocticketdescription"] ?? null;
+			$sourceType = strtolower($payload["sourcetype"] ?? ''); // 'procedures', 'workinstr', atau 'docform'
+
+			// Langkah 1: Validasi Input Dasar
+			if (empty($recordid) || empty($docticketnum) || empty($sourceType)) {
+				throw new InvalidArgumentException("Parameter is not complete (recordid, newdocticketnum, or sourcetype is missing).");
+			}
+
+			// Tentukan Primary Key dan Nama Kolom Utama Berdasarkan Source Type
+			$sourceTable = "";
+			$primaryKeyCol = "";
+			$numCol = "";
+			$nameCol = "";
+
+			switch ($sourceType) {
+				case 'procedures':
+					$sourceTable = "procedures";
+					$primaryKeyCol = "proceduresid";
+					$numCol = "proceduresnum";
+					$nameCol = "docname";
+					break;
+				case 'workinstr':
+					$sourceTable = "workinstr";
+					$primaryKeyCol = "workinstrid";
+					$numCol = "workinstrnum";
+					$nameCol = "workinstrname";
+					break;
+				case 'docform':
+					$sourceTable = "docform";
+					$primaryKeyCol = "docformid"; 
+					$numCol = "docformnum";
+					$nameCol = "docformname";
+					break;
+				default:
+					throw new Exception("Tipe source tidak valid: $sourceType");
+			}
+
+			// Langkah 2: Ambil data dari tabel source menggunakan Set yang aman
+			$sourceData = (new Set())->useTransactionManager()
+				->MboSetRemote($sourceTable)
+				->where("$primaryKeyCol = ?", $recordid)
+				->getMboSet()
+				->fetch();
+
+			if (!$sourceData) {
+				throw new Exception("Data source is not found on table '$sourceTable' with ID '$recordid'.");
+			}
+
+			// Langkah 3: Ekstraksi Data untuk Dokumen Ticket
+			$enterBy = Xbo::getLoginUser();
+			$enterDate = Xbo::setEnterDate();
+			
+			$proceduresnum = null;
+			$workinstrnum = null;
+			$docformnum = null;
+
+			// Petakan nomor referensi berdasarkan tipenya
+			if ($sourceType === 'procedures') {
+				$proceduresnum = $sourceData['proceduresnum'] ?? null;
+				$title = $sourceData['docname'] ?? '';
+			} elseif ($sourceType === 'workinstr') {
+				$proceduresnum = $sourceData['proceduresnum'] ?? null;
+				$workinstrnum = $sourceData['workinstrnum'] ?? null;
+				$title = $sourceData['workinstrname'] ?? '';
+			} elseif ($sourceType === 'docform') {
+				$proceduresnum = $sourceData['proceduresnum'] ?? null;
+				$workinstrnum = $sourceData['workinstrnum'] ?? null;
+				$docformnum = $sourceData['docformnum'] ?? null;
+				$title = $sourceData['docformname'] ?? '';
+			}
+
+			$ownerTeam = $sourceData['ownerteam'] ?? null;
+			$remarks = $sourceData['remarks'] ?? null;
+
+			// Langkah 4: Insert ke tabel target 'docticket' menggunakan Set & add()
+			(new Set())->useTransactionManager()
+				->MboSetRemote("docticket")
+				->setValue("docticketnum", $docticketnum)
+				->setValue("proceduresnum", $proceduresnum)
+				->setValue("workinstrnum", $workinstrnum)
+				->setValue("docformnum", $docformnum)
+				->setValue("doctickettitle", $title)
+				->setValue("description", $description)
+				->setValue("reportedby", $enterBy)
+				->setValue("reporteddate", $enterDate)
+				->setValue("priority", "normal")
+				->setValue("status", "NEW")
+				->setValue("statusdate", $enterDate)
+				->setValue("remarks", $remarks)
+				->setValue("enterdate", $enterDate)
+				->setValue("enterby", $enterBy)
+				->setValue("ownerteam", $ownerTeam)
+				->add();
+
+			// Commit Transaksi jika sukses
+			$tm->commit();
+
+			Super::sendJsonResponse("success", "Document Ticket '$docticketnum' has been created successfully.");
+
+		} catch (Exception $e) {
+			$tm->rollback();
+			Super::sendJsonResponse("error", "Failed to create Doc. Ticket: " . $e->getMessage());
+		}
+	}	
+	public static function getAutoNumber(){
+		$table = Super::getParam("getAutoNumber");
+		$docticketnum = (new Super())->getAutoNumber("docticket", "update_next_value")->autonumber; 
+		Super::sendJsonResponse("success", "$table autonumber", ["docticketnum"=>$docticketnum ]);
+	}
 	public static function updateLastRevisedNum(){
 		$payload = Super::getParam("updateLastRevisedNum");
 	}

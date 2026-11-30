@@ -26,7 +26,6 @@
 							<li id="detailrec" class="maxes02_2"><a href="#maxes02_1_2">Doc Ticket</a></li>
 						</ul>
 						<div class="maxes04 shadow">
-							
 							<!-- TAB 1: DAFTAR DOCTICKETS (LIST) -->
 							<div id="maxes02_1_1" class="tab maxes02_1">
 								<div class="card-header py-3 d-flex flex-row align-items-center justify-content-between">
