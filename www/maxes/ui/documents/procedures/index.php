@@ -150,7 +150,16 @@
 										</table>
 									</div>
 								</div>
-								
+								<!-- Header Attachments -->
+								 <!-- SECTION: TEAM OWNERSHIP & AFFECTED STAKEHOLDERS -->
+								<div id ="attachment_header_section" class="row eatfix" style="border-top: 1px solid #e3e6f0; padding-top: 15px; margin-top: 15px;">
+									<div class="col-md-12">
+										<h6 class="text-primary font-weight-bold mb-3"><i class="fa fa-paperclip"></i>Attachments</h6>
+									</div>
+									<div class="col-md-12">
+										<div id = "attachment_header_list">...</div>
+									</div>
+								</div>
 								<!-- Affected Team -->
 
 								<!-- SECTION: TEAM OWNERSHIP & AFFECTED STAKEHOLDERS -->
@@ -372,6 +381,16 @@
 												<div class="row eatfix">
 													<div class="col-md-12">
 														<div class="row eatfix">
+															<!-- Children Attachments -->
+															<!-- SECTION: TEAM OWNERSHIP & AFFECTED STAKEHOLDERS -->
+															<div id ="attachment_children_section" class="row eatfix" style="border-top: 1px solid #e3e6f0; padding-top: 15px; margin-top: 15px;">
+																<div class="col-md-12">
+																	<h6 class="text-primary font-weight-bold mb-3"><i class="fa fa-paperclip"></i>Attachments</h6>
+																</div>
+																<div class="col-md-12">
+																	<div id = "attachment_children_list">...</div>
+																</div>
+															</div>
 															<div class="col-md-4">
 																<table class="tableDetailRow">
 																	

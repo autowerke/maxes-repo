@@ -2,6 +2,89 @@
 require_once ("../../../eat.php");
 
 Class ActionSet {
+	public static function showRecordAttachments()
+	{
+		try {
+		
+			$payload = Super::getParam("showRecordAttachments");
+			
+			$ownerid = $payload["id"] ?? null;
+			$ownertable = $payload["table"] ?? null;
+
+			if (empty($ownerid) || empty($ownertable)) {
+				Super::sendJsonResponse("error", "Parameter id dan table diperlukan untuk memuat lampiran.");
+				return;
+			}
+
+			$fsname = ContextPath::getFullHostName(); /* Contoh output: https://maxes.id/maxtest */
+			$origPath = rtrim($fsname, '/') . "/attachments/"; 
+
+
+			$fileSet = (new Set())->useTransactionManager()
+				->MboSetRemote("fileinfo")
+				->where("ownerid = ? AND ownertable = ?", $ownerid, $ownertable)
+				->MboRemote("filename, description, type")
+				->getMboSet();
+
+			$files = $fileSet->fetchData();
+			$formattedFiles = [];
+
+			// 4. Looping untuk memetakan data dan menentukan ikon Font Awesome
+			foreach ($files as $file) {
+				$filename = $file['filename'] ?? '';
+				// Ambil ekstensi dari kolom type atau fallback ke pathinfo filename
+				$ext = strtolower($file['type'] ?? pathinfo($filename, PATHINFO_EXTENSION));
+				
+				// Default icon (Other)
+				$iconClass = "fa-file-alt"; 
+
+				// Deteksi jenis file untuk menentukan logo Font Awesome
+				switch ($ext) {
+					case 'pdf':
+						$iconClass = "fa-file-pdf text-danger";
+						break;
+					case 'xls':
+					case 'xlsx':
+					case 'csv':
+						$iconClass = "fa-file-excel text-success";
+						break;
+					case 'doc':
+					case 'docx':
+						$iconClass = "fa-file-word text-primary";
+						break;
+					case 'jpg':
+					case 'jpeg':
+					case 'png':
+					case 'gif':
+					case 'bmp':
+					case 'webp':
+						$iconClass = "fa-file-image text-info";
+						break;
+					case 'zip':
+					case 'rar':
+					case '7z':
+						$iconClass = "fa-file-archive text-warning";
+						break;
+					default:
+						$iconClass = "fa-file text-secondary";
+						break;
+				}
+
+				$formattedFiles[] = [
+					"filename" => $filename,
+					"description" => $file['description'] ?? $filename,
+					"url" => $origPath . $filename,
+					"icon" => $iconClass
+				];
+			}
+
+			// 5. Kirim respons sukses beserta data array file-nya
+			Super::sendJsonResponse("success", "Attachments loaded successfully", $formattedFiles);
+
+		} catch (Exception $e) {
+			Super::sendJsonResponse("error", "Gagal memuat lampiran: " . $e->getMessage());
+		}
+	}
 	public static function createTicket()
 	{
 		$tm = TransactionManager::getInstance();
