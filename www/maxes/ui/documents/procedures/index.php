@@ -579,6 +579,14 @@
 										<div class="tablelist">
 											<table id="mxtable_docform_child" class="display" data-child="docform" data-subform="subform-docform"></table>
 											<div id="mxtable_docform_child_detail" class="mxtable_detail">
+												<div id ="attachment_children_section2" class="row eatfix" style="border-top: 1px solid #e3e6f0; padding-top: 15px; margin-top: 15px;">
+													<div class="col-md-12">
+														<h6 class="text-primary font-weight-bold mb-3"><i class="fa fa-paperclip"></i>Attachments</h6>
+													</div>
+													<div class="col-md-12">
+														<div id = "attachment_children_list2">...</div>
+													</div>
+												</div>
 												<div class="row eatfix">
 													<div class="col-md-12">
 														<div class="row eatfix">
