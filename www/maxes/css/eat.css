@@ -3247,7 +3247,7 @@ div[data-id="loadapp"] {
     white-space: nowrap;
     padding-bottom: 10px;
 }
-
+ 
 /* Scrollbar tipis yang elegan */
 #attachment_header_list::-webkit-scrollbar, 
 #attachment_children_list::-webkit-scrollbar, 
@@ -3260,7 +3260,7 @@ div[data-id="loadapp"] {
     background: #cbd5e1;
     border-radius: 4px;
 }
-
+ 
 /* 2. Container di dalam JS (attachment-scroll-container) */
 .attachment-scroll-container {
     display: inline-flex;
