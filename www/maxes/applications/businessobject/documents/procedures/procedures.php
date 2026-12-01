@@ -16,7 +16,7 @@ class Procedures extends Xbo {
 		Xbo::select("Doc. Identifier", "docidentifier");
 		Xbo::select("Doc. Name", "docname");
 		Xbo::select("Description", "description");
-		Xbo::select("Doc. Type", "doctype");
+		Xbo::select("Sub Bidang", "doctype");
 		Xbo::select("Category", "category");
 		Xbo::select("Revision", "revision");
 		Xbo::select("Effective Date", "effectivedate");
