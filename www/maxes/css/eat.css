@@ -3237,3 +3237,79 @@ div[data-id="loadapp"] {
   box-shadow: inset 0 0 10px rgba(255, 255, 255, 0.9), 0 6px 16px rgba(0,0,0,0.12);
 }
 
+
+
+#attachment_header_list, 
+#attachment_children_list, 
+#attachment_children_list2 {
+    width: 100%;
+    overflow-x: auto;
+    white-space: nowrap;
+    padding-bottom: 10px;
+}
+
+/* Scrollbar tipis yang elegan */
+#attachment_header_list::-webkit-scrollbar, 
+#attachment_children_list::-webkit-scrollbar, 
+#attachment_children_list2::-webkit-scrollbar {
+    height: 6px;
+}
+#attachment_header_list::-webkit-scrollbar-thumb, 
+#attachment_children_list::-webkit-scrollbar-thumb, 
+#attachment_children_list2::-webkit-scrollbar-thumb {
+    background: #cbd5e1;
+    border-radius: 4px;
+}
+
+/* 2. Container di dalam JS (attachment-scroll-container) */
+.attachment-scroll-container {
+    display: inline-flex;
+    gap: 15px;
+    align-items: stretch;
+}
+
+/* 3. Wujud setiap Card Dokumen */
+.attachment-card {
+    display: inline-flex;
+    flex-direction: column;
+    justify-content: space-between;
+    align-items: center;
+    width: 180px; /* Lebar tetap per card supaya seragam */
+    min-height: 110px;
+    background: #ffffff;
+    border: 1px solid #e3e6f0;
+    border-radius: 8px;
+    padding: 14px 10px;
+    text-align: center;
+    text-decoration: none !important;
+    box-shadow: 0 0.125rem 0.25rem rgba(0, 0, 0, 0.04);
+    transition: all 0.2s ease-in-out;
+    white-space: normal; /* Biar teks judul file bisa turun baris (multi-line) */
+}
+
+.attachment-card:hover {
+    box-shadow: 0 0.4rem 0.8rem rgba(0, 0, 0, 0.1);
+    transform: translateY(-3px);
+    border-color: #4e73df;
+}
+
+/* Ikon Font Awesome di atas */
+.attachment-card i {
+    font-size: 2.2rem;
+    margin-bottom: 8px;
+}
+
+/* Teks Judul / Nama File */
+.attachment-card .file-title {
+    font-size: 0.75rem;
+    color: #334155;
+    font-weight: 600;
+    line-height: 1.2;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    display: -webkit-box;
+    -webkit-line-clamp: 2; /* Batasi maksimal 2 baris teks */
+    -webkit-box-orient: vertical;
+    width: 100%;
+    word-break: break-word;
+}
