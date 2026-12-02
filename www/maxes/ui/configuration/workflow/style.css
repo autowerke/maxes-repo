@@ -125,6 +125,17 @@
     transform: translateY(2px);
 }
 
+/* Styling khusus label untuk kondisi NO/Negative */
+.connection-label-no {
+    background: #fff5f5 !important;
+    border-color: #d9534f !important;
+    color: #c9302c !important;
+}
+
+.connection-label-no:hover {
+    background: #ffe6e6 !important;
+}
+
 /* Hover effects for better visibility */
 .jtk-connector:hover {
     stroke: #2e6080 !important;
@@ -209,6 +220,9 @@
 /* ── Fix: node-condition existing CSS override ─ */
 /* Existing CSS sets width:150px height:150px — reset ke auto */
 .node-condition {
+    background-color: #fff8e1 !important; /* Kuning pastel lembut */
+    border-color: #ffd080 !important;     /* Garis tepi kuning-oranye */
+    color: #856404 !important;            /* Warna teks cokelat gelap agar kontras & terbaca */
     width: auto !important;
     height: auto !important;
     display: block !important;
@@ -216,9 +230,20 @@
     justify-content: unset !important;
     border-radius: 5px !important;
 }
+
+
 .node-condition .node-content {
     position: static !important;
     z-index: auto !important;
+}
+
+
+.node-condition .node-content strong {
+    color: #a06000 !important; /* Judul kondisi sedikit lebih tegas */
+}
+
+.node-condition .node-content small {
+    color: #b38600 !important;
 }
 
 /* ── MULTICONDITION node — abu-abu pastel ───── */

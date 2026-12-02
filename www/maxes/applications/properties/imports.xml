@@ -372,7 +372,7 @@
 		<url type="script" path="/ui/configuration/workflow/">applications/ui/configuration/workflow/dist/jsplumb.browser-ui.umd.js</url>
 	</path>
 	<path id="mxsworkflow-wfbuilder">
-		<url type="script" path="/ui/configuration/workflow/">applications/ui/configuration/workflow/wfbuilder.min.js</url>
+		<url type="script" path="/ui/configuration/workflow/">applications/ui-src/configuration/workflow/wfbuilder.js</url>
 	</path>
 	<path id="mxsworkflow">
 		<url type="script" path="/ui/configuration/workflow/">applications/ui/configuration/workflow/mxsworkflow.min.js</url>
