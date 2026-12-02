@@ -56,7 +56,7 @@
 .jtk-connector {
     z-index: 5 !important;
     /* Enhanced visibility */
-    filter: drop-shadow(0 1px 2px rgba(0,0,0,0.1));
+   filter: none !important; 
      cursor: pointer !important;
     pointer-events: none !important;
 }
@@ -157,7 +157,7 @@
 .jtk-connector:hover {
     stroke: #2e6080 !important;
     stroke-width: 4px !important;
-    filter: drop-shadow(0 2px 4px rgba(0,0,0,0.2));
+     filter: none !important;
 }
 
 .jtk-connector:hover + .connection-label,
@@ -454,4 +454,8 @@
     transform: translateY(-2px);
     transition: all 0.2s ease-in-out;
     z-index: 50 !important; /* Pastikan node naik ke atas saat glow */
+}
+
+.jtk-connector path[stroke="#fdfdfd"] {
+    stroke: #fdfdfd !important;
 }
