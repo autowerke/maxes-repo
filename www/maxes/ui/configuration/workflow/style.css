@@ -59,11 +59,27 @@
     filter: drop-shadow(0 1px 2px rgba(0,0,0,0.1));
 }
 
+.jtk-connector {
+    cursor: pointer !important;
+    pointer-events: auto !important;
+}
+
+
 .jtk-connector path {
     /* Smooth connector lines */
     stroke-linecap: round;
     stroke-linejoin: round;
 }
+
+.jtk-connector path {
+    cursor: pointer !important;
+    pointer-events: stroke !important; /* Klik hanya pada area garis yang digambar */
+}
+.jtk-connector:hover path {
+    stroke-width: 4px !important;
+}
+
+/* Pastikan label juga 
 
 /* Different styles for overlapping connectors */
 .jtk-connector:nth-child(2n) {
@@ -115,7 +131,10 @@
     overflow: hidden;
     text-overflow: ellipsis;
 }
-
+.connection-label {
+    cursor: pointer !important;
+    pointer-events: auto !important; 
+}
 /* Multiple connection label positioning */
 .connection-label:nth-child(odd) {
     transform: translateY(-2px);
