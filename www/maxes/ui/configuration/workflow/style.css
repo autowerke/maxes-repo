@@ -432,3 +432,18 @@
 .connection-label:hover {
     background : #eaf3fb;
 }
+
+.node-line-num {
+    font-size: 12px;
+    font-weight: bold;
+    color: #495057;
+    margin-bottom: 2px;
+    letter-spacing: 0.5px;
+}
+
+/* Jika ingin judul nodenya tetap proporsional */
+.node-title-text {
+    font-size: 13px;
+    display: inline-block;
+    word-break: break-word;
+}
