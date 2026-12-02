@@ -445,3 +445,13 @@
     display: inline-block;
     word-break: break-word;
 }
+
+
+/* Efek Glowing Biru untuk From Node dan To Node saat garis di-hover */
+.node-highlight-glow {
+    border-color: #007bff !important;
+    box-shadow: 0 0 15px rgba(0, 123, 255, 0.75), inset 0 0 6px rgba(0, 123, 255, 0.3) !important;
+    transform: translateY(-2px);
+    transition: all 0.2s ease-in-out;
+    z-index: 50 !important; /* Pastikan node naik ke atas saat glow */
+}
