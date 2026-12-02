@@ -2185,43 +2185,70 @@ class MaxesWorkflow {
                                     ->add();
                             }
                         } elseif ($roletype == "FIELDGROUP") {
-                           
-                            // Query nilai dari field(s) di tabel record
+                         
+                           // Query nilai dari field(s) di tabel record
                             $table2 = ($table == "receiving") ? "po" : $table;
                             $tableidname2 = $table2 . "id";
                             $cols = array_map("trim", explode(",", $rolevalue));
-                            
-                            $fgSet = (new Set())->useTransactionManager()->MboSetRemote($table2)->setWhere("$tableidname2='$tableid'");
-                           
+
+                            $fgSet = (new Set())->useTransactionManager()
+                                                ->MboSetRemote($table2)
+                                                ->where("$tableidname2 = ?", $tableid); 
+
                             foreach ($cols as $col) {
                                 $colKey = (strpos($col, ".") !== false)
                                     ? trim(explode(".", $col)[1]) : trim($col);
                                 $fgSet = $fgSet->MboRemote($colKey);
                             }
-                           
-                            $fgRow   = $fgSet->getMboSet()->getMbo();
-                            $userim  = implode(", ", array_map("trim", $cols));
-                            
-                            foreach ($cols as $col) {
-                                $colKey = (strpos($col, ".") !== false) ? trim(explode(".", $col)[1]) : trim($col);
-                                $columnValue = $fgRow->getString($colKey);
-                                //Get Userid
-                                $userid = (new Set())->useTransactionManager()->MboSetRemote("mxsusers")->where("userid=?", $columnValue)->getMboValue("userid");
 
-                                if (empty($userid)) continue;
-                                (new Set())->useTransactionManager()
-                                    ->MboSetRemote("mxswftrackingline")
-                                    ->setValue("mxsrole",        $mxsrole)
-                                    ->setValue("userid",          $userid)
-                                    ->setValue("teamnum",         $userim)
-                                    ->setValue("wfname",          $wfname)
-                                    ->setValue("appname",         $table)
-                                    ->setValue("appkey",          $tableid)
-                                    ->setValue("currentnodeline", $newcurrentnodeline)
-                                    ->setValue("didaction",       "N")
-                                    ->add();
+                            // Eksekusi kueri dan ambil Mbo-nya
+                            $fgRowObj = $fgSet->getMboSet()->getMbo(); 
+                            $userim  = implode(", ", array_map("trim", $cols));
+
+                            // Pastikan data barisnya benar-benar ada sebelum diproses
+                            if ($fgRowObj && !empty($fgRowObj->data)) {
+                                
+                                foreach ($cols as $col) {
+                                    $colKey = (strpos($col, ".") !== false) ? trim(explode(".", $col)[1]) : trim($col);
+                                    
+                                    // Perbaikan typo dari $fgRow menjadi $fgRowObj
+                                    $columnValue = $fgRowObj->getString($colKey);
+                                    
+                                    // Jika columnValue kosong, lewati iterasi ini
+                                    if (empty($columnValue)) continue;
+                                    
+                                    //Ambil employees dari PERSON GROUP yang didefine user di field group.
+                                    $teamSet = (new Set())->useTransactionManager()
+                                    ->MboSetRemote("empteam")
+                                    ->setRelationship("mxsusers", "empteam.personid = mxsusers.personid")
+                                    ->setRelationship("teams",    "teams.teamnum = empteam.teamnum")
+                                    ->setWhere("teams.teamnum='$columnValue'")
+                                    ->MboRemote("mxsusers.userid")
+                                    ->MboRemote("teams.teamnum")
+                                    ->getMboSet();
+                                    
+                                    $team = $teamSet->getMbo();
+                                    $userid = $teamSet->getString("userid");
+                                   
+                                    if (empty($userid)) continue;
+                                    
+                                    (new Set())->useTransactionManager()
+                                        ->MboSetRemote("mxswftrackingline")
+                                        ->setValue("mxsrole",        $mxsrole)
+                                        ->setValue("userid",          $userid)
+                                        ->setValue("teamnum",         $userim)
+                                        ->setValue("wfname",          $wfname)
+                                        ->setValue("appname",         $table)
+                                        ->setValue("appkey",          $tableid)
+                                        ->setValue("currentnodeline", $newcurrentnodeline)
+                                        ->setValue("didaction",       "N")
+                                        ->add();
+                                }
+                            } else {
+                               
+                                error_log("Workflow Tracking Error: Record ID '$tableid' is not found on table '$table2'.");
                             }
-                           
+                                                    
                         } 
                     }
                     
@@ -2232,26 +2259,21 @@ class MaxesWorkflow {
 						$mxswftrackinglineSet =  (new Set())->useTransactionManager()->MboSetRemote("mxswftrackingline")
 						->setWhere("mxsrole='$mxsrole' and userid='$loginuser' and wfname='$wfname' and currentnodeline='$newcurrentnodeline' and appname='$table' and appkey='$tableid'")
 						->MboRemote("mxswftrackingline.userid")->getMboSet();
-
-                        
+                      
                         //Check if mxswftrackinglineSet empty
                         if($mxswftrackinglineSet->isEmpty()){
                             //berarti kemungkinan NO USER FOUND. Check userid di mxsusers
-                           $mxsusersSet = (new Set())->useTransactionManager()->MboSetRemote("mxsusers")->where("userid=?", $userid)->getMboSet();
-                            if($mxsusersSet->isEmpty()){
-                                $noassignment = new stdClass();
-                                $noassignment->msg = "nouserfound"; //Workflow cannot find the user
-                                $noassignment->rolevalue = $rolevalue;
-                                $noassignment->instruction = $instruction;
-                                return $noassignment;
-                            }else{
-                                //Jika usernya ada, berarti bukan untuknya( current user login)
-                                $noassignment = new stdClass();
-                                $noassignment->msg = "noassignment";
-                                $noassignment->rolevalue = $rolevalue;
-                                $noassignment->instruction = $instruction;
-                                return $noassignment;
-                            }
+
+                            $mxswftrackinglineSet2 =  (new Set())->useTransactionManager()->MboSetRemote("mxswftrackingline")
+						    ->setWhere("mxsrole='$mxsrole' and wfname='$wfname' and currentnodeline='$newcurrentnodeline' and appname='$table' and appkey='$tableid'")
+						    ->MboRemote("mxswftrackingline.userid")->getMboSet();
+                            $mxswftrackingline2 = $mxswftrackinglineSet2->getMbo();
+                            $eligible_userid = $mxswftrackingline2->getString("userid");
+                            $noassignment = new stdClass();
+                            $noassignment->msg = "noassignment"; // No Assignment untuk user yang login bukan eligible
+                            $noassignment->rolevalue = $eligible_userid;
+                            $noassignment->instruction = $instruction;
+                            return $noassignment;
                         }
 					}else{
                        
