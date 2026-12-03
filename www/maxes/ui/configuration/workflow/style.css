@@ -459,3 +459,23 @@
 .jtk-connector path[stroke="#fdfdfd"] {
     stroke: #fdfdfd !important;
 }
+
+
+/* Saat kursor berada di background canvas kosong */
+#workflow-canvas {
+    cursor: grab;
+}
+
+/* Saat sedang di-drag/geser */
+#workflow-canvas.wf-panning {
+    cursor: grabbing !important;
+    user-select: none; /* Cegah teks ter-blok saat geser */
+}
+
+/* Pastikan elemen di atas canvas kursornya tetap sesuai */
+.workflow-node {
+    cursor: move !important;
+}
+.connection-label, .jtk-connector path {
+    cursor: pointer !important;
+}
