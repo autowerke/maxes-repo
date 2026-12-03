@@ -26,6 +26,8 @@
 							<li id="detailrec" class="maxes02_2"><a href="#maxes02_1_2">Procedure</a></li>
 							<li class="maxes02_2"><a href="#maxes02_1_3">Work Instructions</a></li>
 							<li class="maxes02_2"><a href="#maxes02_1_4">Doc. Form</a></li>
+							<li class="maxes02_2"><a href="#maxes02_1_5">References</a></li>
+							
 						</ul>
 						<div class="maxes04 shadow">
 							<!-- TAB 1: DAFTAR PROSEDUR (LIST) -->
@@ -626,6 +628,130 @@
 																		<td>Scope</td>
 																		<td>
 																			<input type="text" data-childfld="child" data-attribute="scope">
+																		</td>
+																	</tr>
+																</table>
+															</div>
+															<div class="col-md-4">
+																<table class="tableDetailRow">
+																	<tr>
+																		<td>Enter By</td>
+																		<td>
+																			<input type="text" data-childfld="child" data-attribute="enterby" data-input="readonly">
+																		</td>
+																	</tr>
+																	<tr>
+																		<td>Enter Date</td>
+																		<td>
+																			<input type="text" data-childfld="child" data-attribute="enterdate" data-type="date" data-input="readonly">
+																		</td>
+																	</tr>
+																	<tr>
+																		<td>Change By</td>
+																		<td>
+																			<input type="text" data-childfld="child" data-attribute="changeby" data-input="readonly">
+																		</td>
+																	</tr>
+																	<tr>
+																		<td>Change Date</td>
+																		<td>
+																			<input type="text" data-childfld="child" data-attribute="changedate" data-input="readonly">
+																		</td>
+																	</tr>
+																</table>
+															</div>
+														</div>
+													</div>
+												</div>
+											</div>
+										</div>
+									</div>
+								</div>
+
+							</div>
+
+
+							<!-- TAB 5: CHILD REFERENCES (PERATURAN, ISO, STANDAR TERKAIT) -->
+							<div id="maxes02_1_5" class="maxes03">
+								<div class="card-header py-3 d-flex flex-row align-items-center justify-content-between">
+									<div class='eat_apptitle'></div>
+								</div>
+								<!-- Ringkasan Header Prosedur Induk -->
+								<div class="row eatfix page-header">
+									<div class="col-md-6">
+										<table class="tbldata">
+											<tr>
+												<td>Procedure Num</td>
+												<td>
+													<input type="text" data-attribute="proceduresnum" data-key="value" readonly>
+												</td>
+											</tr>
+											<tr>
+												<td>Document Name</td>
+												<td>
+													<input type="text" data-attribute="docname" readonly style="width: 100%;">
+												</td>
+											</tr>
+										</table>
+									</div>
+								</div>
+								<div class="row eatfix">
+									<div class="col-md-12">
+										<table width="100%">
+											<tr>
+												<td class="maxes_sct_tbl3">Related Document References (ISO, Perdir, Standard)</td>
+											</tr>
+										</table>
+									</div>
+								</div>
+								
+								<!-- Tombol Tambah Baris Reference -->
+								<div class="row eatfix">
+									<div class="col-md-6">
+										<div class="row eatfix">
+											<div class="col-md-3">
+												<div class="addrow" id="newDocReference"></div>
+											</div>
+										</div>
+									</div>
+									<div class="col-md-12">
+										<!-- Subform is not essentials -->
+									</div>
+								</div>
+
+								<!-- Tabel Grid Child References & Detail Row -->
+								<div class="row eatfix">
+									<div class="col-md-12">
+										<div class="tablelist">
+											<table id="mxtable_procedureref_child" class="display" data-child="procedureref" data-subform="subform-procedureref"></table>
+											<div id="mxtable_procedureref_child_detail" class="mxtable_detail">
+												<div class="row eatfix">
+													<div class="col-md-12">
+														<div class="row eatfix">
+															<div class="col-md-4">
+																<table class="tableDetailRow">
+																	<tr>
+																		<td>Ref. Num</td>
+																		<td>
+																			<input type="text" data-childfld="child" data-attribute="docreferencenum" data-lookup="docreference" data-childrentable="docreference" data-childrencolumn="docreferencenum" data-key="value">
+																		</td>
+																	</tr>
+																	<tr>
+																		<td>Ref. Title</td>
+																		<td>
+																			<input type="text" data-childfld="child" data-attribute="docreferencenum.referencetitle" data-input="readonly">
+																		</td>
+																	</tr>
+																	<tr>
+																		<td>Ref. Number</td>
+																		<td>
+																			<input type="text" data-childfld="child" data-attribute="docreferencenum.referencenumber" data-input="readonly">
+																		</td>
+																	</tr>
+																	<tr>
+																		<td>Notes / Clause</td>
+																		<td>
+																			<input type="text" data-childfld="child" data-attribute="notes">
 																		</td>
 																	</tr>
 																</table>

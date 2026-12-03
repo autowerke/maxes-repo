@@ -8,7 +8,7 @@ Class Action  {
 		if(isset($_POST["downloadloader"])) DataLoader::DownloadLoader();
 
 		
-		
+		if(Super::hasParam("addDocReference")) ActionSet::addDocReference();
 		if(Super::hasParam("showRecordAttachments")) ActionSet::showRecordAttachments();
 		if(Super::hasParam("createTicket")) ActionSet::createTicket();
 		if(Super::hasParam("getAutoNumber")) ActionSet::getAutoNumber();

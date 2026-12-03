@@ -135,6 +135,9 @@
 	<path id="docform">
 		<url type="script" path="/ui/documents/docform/">applications/ui/documents/docform/docform.min.js</url>
 	</path>
+	<path id="docreference">
+		<url type="script" path="/ui/documents/docreference/">applications/ui/documents/docreference/docreference.min.js</url>
+	</path>
 	<path id="docticket">
 		<url type="script" path="/ui/documents/docticket/">applications/ui/documents/docticket/docticket.min.js</url>
 	</path>

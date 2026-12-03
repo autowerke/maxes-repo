@@ -34,6 +34,15 @@ class ProceduresChildren {
 			XboSet::getXboSet("docform", $getOwner);
 			XboSet::displayData();
 		}
+
+		if($tableid == "mxtable_procedureref_child"){
+			Xbo::select("Ref. Num", "docreferencenum");
+			Xbo::select("Ref. Title", "docreference.referencetitle");
+			Xbo::select("Notes / Clause", "notes");
+			XboSet::getXboSet("procedureref", $getOwner);
+			XboSet::displayData(["docreference.docreferencenum = procedureref.docreferencenum"]);
+		}
+
 	}
 }
 
