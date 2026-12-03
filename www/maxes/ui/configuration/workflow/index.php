@@ -107,7 +107,7 @@
 									<button id="btn_wf_layout"      class="wf-btn" title="Auto-layout nodes">&#9633; Re-Layout</button>
 									<span id="wf-dirty-badge">● Unsaved</span>
 									<span class="wf-toolbar-label">
-									Drag node dari palette. Klik node untuk edit. Tahan &amp; geser untuk pindah.
+									Drag a node from the palette. Click a node to edit it. Click and drag to move it.
 									</span>
 								</div>
 								<!-- PALETTE -->
