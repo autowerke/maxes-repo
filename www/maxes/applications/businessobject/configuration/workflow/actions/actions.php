@@ -278,13 +278,18 @@ Class ActionSet {
             // ── 1. NODES ─────────────────────────────────────────
             $nodesData   = [];
             $setNodes    = new Set();
+            // Ambil kolom asli node_top dan node_left (Aman dari reserved keywords)
             $nodesResult = $setNodes->MboSetRemote("mxswfnode")
                 ->where("wfname = ?", $wfname)
-                ->MboRemote("nodeline as id, title, nodetype as type, description, whereclause")
+                ->MboRemote("nodeline as id, title, nodetype as type, description, whereclause, node_top, node_left")
                 ->order("nodeline ASC")
                 ->getMboSet();
 
             while ($nodeRow = $nodesResult->fetch()) {
+                $nodeRow['top']  = (int)($nodeRow['node_top'] ?? 0);
+                $nodeRow['left'] = (int)($nodeRow['node_left'] ?? 0);
+                unset($nodeRow['node_top'], $nodeRow['node_left']); 
+
                 $nodesData[] = $nodeRow;
             }
 
@@ -364,6 +369,7 @@ Class ActionSet {
             }
 
             // ── 5. AUTO LAYOUT — preserve logika lama ────────────
+            /*
             $nodePositions = self::autoLayoutNodes($nodesData, $actionsData);
             foreach ($nodesData as &$node) {
                 if (isset($nodePositions[$node['id']])) {
@@ -373,7 +379,33 @@ Class ActionSet {
                     $node['top']  = 50;
                     $node['left'] = 50;
                 }
+            }*/
+            // ── 5. AUTO LAYOUT (Fallback untuk workflow/node baru yang belum punya koordinat) ──
+            $needAutoLayout = false;
+            foreach ($nodesData as $n) {
+                if (empty($n['top']) && empty($n['left'])) {
+                    $needAutoLayout = true;
+                    break;
+                }
             }
+
+            // Hanya jalankan auto layout jika ada node yang koordinatnya masih kosong (0 atau null)
+            $calculatedPositions = $needAutoLayout ? self::autoLayoutNodes($nodesData, $actionsData) : [];
+
+            foreach ($nodesData as &$node) {
+                $hasSavedPos = (!empty($node['top']) || !empty($node['left']));
+
+                if (!$hasSavedPos && isset($calculatedPositions[$node['id']])) {
+                    // Gunakan posisi BFS auto-layout jika belum pernah disimpan
+                    $node['top']  = (int)$calculatedPositions[$node['id']]['top'];
+                    $node['left'] = (int)$calculatedPositions[$node['id']]['left'];
+                } else {
+                    // Pertahankan posisi tersimpan dari user
+                    $node['top']  = (int)($node['top'] ?: 50);
+                    $node['left'] = (int)($node['left'] ?: 50);
+                }
+            }
+            unset($node);
 
             Super::sendJsonResponse("success", "Workflow data retrieved successfully.", [
                 "nodes"       => $nodesData,

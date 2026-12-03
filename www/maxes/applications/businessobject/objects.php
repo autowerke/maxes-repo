@@ -1482,6 +1482,7 @@ class TransactionalSet
 
 		if ($dbtype == "mysql") {
 			$this->sql = "insert into " . $this->mboset . "(" . $cols . ") values(" . $vals . ")";
+           
 			DB::exec($this->sql, $this->conn);
 			if ($this->conn && property_exists($this->conn, 'insert_id')) {
 				$this->getTableID = $this->conn->insert_id;
