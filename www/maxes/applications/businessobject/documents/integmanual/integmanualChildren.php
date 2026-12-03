@@ -21,6 +21,16 @@ class IntegManualItem {
 			XboSet::displayData();
 		}
 		
+
+		if($tableid == "mxtable_integmanualref_child"){
+			Xbo::select("Ref. Num", "docreferencenum");
+			Xbo::select("Ref. Title", "docreference.referencetitle");
+			Xbo::select("Ref. Number", "docreference.referencenumber");
+			Xbo::select("Notes / Clause", "notes");
+			XboSet::getXboSet("integmanualref", $getOwner);
+			XboSet::displayData(["docreference.docreferencenum = integmanualref.docreferencenum"]);
+		}
+
 	}
 }
 

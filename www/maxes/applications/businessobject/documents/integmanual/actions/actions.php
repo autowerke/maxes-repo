@@ -2,6 +2,93 @@
 require_once ("../../../eat.php");
 
 Class ActionSet {
+	public static function addDocReference() {
+		$tm = TransactionManager::getInstance();
+		$tm->beginTransaction();
+
+		try {
+			// Langkah 1: Ambil dan validasi payload berdasarkan struktur JS Anda
+			// Perhatikan parameter di Super::getParam() disesuaikan dengan key dari JS ("addDocReference" atau ubah sesuai handler action Anda)
+			$payload = Super::getParam("addDocReference");
+			
+			$integmanualnum = $payload["integmanualnum"] ?? null;
+			$dataList = $payload["data"] ?? [];
+
+			if (empty($integmanualnum) || empty($dataList) || !is_array($dataList)) {
+				throw new InvalidArgumentException("Manual Number and a non-empty data list are required.");
+			}
+
+			// Langkah 2: Ekstrak semua docreferenceid yang dipilih
+			$docReferenceIds = [];
+			foreach ($dataList as $row) {
+				if (!empty($row['docreferenceid'])) {
+					$docReferenceIds[] = $row['docreferenceid'];
+				}
+			}
+
+			if (empty($docReferenceIds)) {
+				throw new InvalidArgumentException("No valid reference IDs were provided.");
+			}
+
+			// Langkah 3: Ambil SEMUA data asli dari tabel 'docreference' dalam SATU KALI kueri yang aman
+			$docRefResultSet = (new Set())->useTransactionManager()
+				->MboSetRemote("docreference")
+				->whereIn("docreferenceid", array_unique($docReferenceIds))
+				->getMboSet();
+			
+			$docReferences = $docRefResultSet->fetchDataAssoc('docreferenceid');
+
+			if (empty($docReferences)) {
+				throw new Exception("Selected document references could not be found in the database.");
+			}
+
+			// Langkah 4: Siapkan data audit
+			$enterBy = Xbo::getLoginUser();
+			$enterDate = Xbo::setEnterDate();
+
+			// Langkah 5: Petakan data untuk dimasukkan ke tabel 'integmanualref'
+			$integManualRows = [];
+			foreach ($dataList as $item) {
+				$refId = $item['docreferenceid'];
+
+				if (!isset($docReferences[$refId])) {
+					continue; 
+				}
+
+				$sourceDoc = $docReferences[$refId];
+
+				// Sesuaikan kolom dengan struktur tabel 'integmanualref'
+				$integManualRows[] = [
+					"integmanualnum"  => $integmanualnum,
+					"docreferencenum" => $sourceDoc["docreferencenum"],
+					"description"     => $sourceDoc["description"],
+					"remarks"         => $sourceDoc["remarks"],
+					"notes"           => $item["notes"] ?? null, // Ambil dari payload jika ada
+					"enterby"         => $enterBy,
+					"enterdate"       => $enterDate
+				];
+			}
+
+			if (empty($integManualRows)) {
+				throw new Exception("No valid rows could be prepared for insertion.");
+			}
+
+			// Langkah 6: Gunakan addStream() untuk bulk insert ke tabel 'integmanualref'
+			(new Set())->useTransactionManager()
+					->MboSetRemote("integmanualref")
+					->addStream($integManualRows);
+
+			// Langkah 7: Commit transaksi jika sukses
+			$tm->commit();
+
+			$insertedCount = count($integManualRows);
+			Super::sendJsonResponse("success", "$insertedCount manual reference(s) have been successfully added.");
+
+		} catch (Exception $e) {
+			$tm->rollback();
+			Super::sendJsonResponse("error", "Failed to add manual references: " . $e->getMessage());
+		}
+	}
 	public static function updateProcedureFromIntegManual()
 	{
 		$tm = TransactionManager::getInstance();
