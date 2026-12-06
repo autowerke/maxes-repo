@@ -83,28 +83,18 @@
 								<div class="maxes_sct_tbl4">Workflow Canvas</div>
 							</div>
 						</div>
-						<!--
-							WORKFLOW BUILDER HTML SNIPPET
-							Ganti bagian ini di index.php lo:
-							
-							BEFORE:
-							<div class="row eatfix">
-								<div class="col-md-12">
-									<div id="workflow-canvas"></div>
-								</div>
-							</div>
-							
-							AFTER: (di bawah ini)
-							-->
+						
 						<div class="row eatfix">
 							<div class="col-md-12">
 								<!-- TOOLBAR -->
 								<div id="wf-toolbar">
 									<button id="btn_wf_apply"       class="wf-btn wf-btn-primary">&#128190; Apply</button>
 									<div class="wf-toolbar-sep"></div>
-									<button id="btn_wf_download"    class="wf-btn" title="Download canvas sebagai PNG">&#128247; Download PNG</button>
+									<button id="btn_wf_download"    class="wf-btn" title="Download canvas as PNG">&#128247; Download PNG</button>
 									<div class="wf-toolbar-sep"></div>
 									<button id="btn_wf_layout"      class="wf-btn" title="Auto-layout nodes">&#9633; Re-Layout</button>
+									<div class="wf-toolbar-sep"></div>
+									<button id="btn_wf_fullscreen"  class="wf-btn" title="Toggle Full Screen Canvas">&#x26F6; Full Screen</button>
 									<span id="wf-dirty-badge">● Unsaved</span>
 									<span class="wf-toolbar-label">
 									Drag a node from the palette. Click a node to edit it. Click and drag to move it.
@@ -113,7 +103,6 @@
 								<!-- PALETTE -->
 								<div id="wf-palette">
 									<span id="wf-palette-label">Nodes:</span>
-									<!-- diisi oleh wfbuilder.js _initPalette() -->
 								</div>
 								<!-- CANVAS WRAPPER -->
 								<div id="wf-canvas-container">

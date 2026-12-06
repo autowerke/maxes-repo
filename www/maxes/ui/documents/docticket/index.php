@@ -207,6 +207,46 @@
 											</tr>
 										</table>
 									</div>
+									<div class="col-md-4">
+										<table class="tbldata">
+											<tr>
+												<td>WF Process Node</td>
+												<td>
+													<input type="text" data-attribute="docprocessnum" data-input="readonly">
+												</td>
+											</tr>
+											<tr>
+												<td>Notice</td>
+												<td>
+													<input type="text" data-attribute="docnotice"data-input="readonly">
+												</td>
+											</tr>
+											<tr>
+												<td>Followed Up Date</td>
+												<td>
+													<input type="text" data-attribute="docarrival" data-type="date" data-input="readonly">
+												</td>
+											</tr>
+											<tr>
+												<td>From</td>
+												<td>
+													<input type="text" data-attribute="docsentby" data-input="readonly">
+												</td>
+											</tr>
+											<tr>
+												<td>Position</td>
+												<td>
+													<input type="text" data-attribute="docposition" data-input="readonly">
+												</td>
+											</tr>
+											<tr>
+												<td>WF Status</td>
+												<td>
+													<input type="text" data-attribute="docstatus" data-input="readonly">
+												</td>
+											</tr>
+										</table>
+									</div>
 								</div>
 
 							</div>

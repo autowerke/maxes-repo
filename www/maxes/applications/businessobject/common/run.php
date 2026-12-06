@@ -158,12 +158,13 @@ class Action  {
 		}
 		if(isset($_POST["viewwfhist"])){
 			MaxesWorkflow::ViewWFHistory($_POST);
-		}		
+		}
+		if (isset($_POST["xxtotalassignments"])) MaxesWorkflow::TotalAssignments();
+
 		if(isset($_POST["xxtotalleadtime"])) MaxesWorkflow::TotalLeadTime();
 		if(isset($_POST["xxwfinbox"])) MaxesWorkflow::WFInbox();
 		if(isset($_POST["xxnotifuserid"]))  MaxesWorkflow::CheckWFNotif();
 		if(isset($_POST["xxxnotifuserid"]))  MaxesWorkflow::ShowWFNotif();
-		//if(isset($_POST['getwfuserid'])) MaxesWorkflow::TotalAssignments();
 		
 		if(isset($_POST["viewdrilldown"])) XboSet::viewdrilldown();			
 		if(isset($_POST["craddcost"])) XboSet::craddcost();

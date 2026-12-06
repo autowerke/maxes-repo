@@ -10,12 +10,221 @@ class MaxesWorkflow {
     private const WAITING_MEMBER = "WAITING_MEMBER_TO_FOLLOW";
 
 	public static function TotalAssignments()
-	{
-	}
+    {
+        try {
+            // 1. Ambil User ID yang login
+            $userid = $_POST['xxtotalassignments'] ?? Xbo::getLoginUser();
+
+            if (empty($userid)) {
+                Set::throws(["totalassignments" => 0]);
+                return;
+            }
+
+            $activeIndividual = [];
+
+            // 2. Query Total Penugasan Individu (mxswftracking) yang belum stop
+            $trackingSet = (new Set())->useTransactionManager()
+                ->MboSetRemote("mxswftracking a")
+                ->where("a.rolevalue = ? AND a.appkey NOT IN (SELECT mxswftracking.appkey FROM mxswftracking WHERE hasstop='Y' AND appname = a.appname)", $userid)
+                ->MboRemote("a.appname, a.appkey, a.wfname, max(a.enterdate) as maxenterdate")
+                ->group("a.appname, a.appkey, a.wfname") 
+                ->getMboSet();
+
+            while ($row = $trackingSet->fetch()) {
+                $activeIndividual[$row['appname'] . '^' . $row['appkey']] = true;
+            }
+
+            // 3. Query Total Penugasan Tim/Grup (mxswftrackingline) di mana didaction = 'N'
+            $lineSet = (new Set())->useTransactionManager()
+                ->MboSetRemote("mxswftrackingline l")
+                ->setRelationship("mxswftracking t", "t.wfname = l.wfname AND t.appname = l.appname AND t.appkey = l.appkey AND t.currentnodeline = l.currentnodeline")
+                ->where("l.userid LIKE ? AND l.didaction = 'N' AND (t.hasstop IS NULL OR t.hasstop != 'Y')", "%" . $userid . "%")
+                ->MboRemote("l.appname, l.appkey")
+                ->group("l.appname, l.appkey") 
+                ->getMboSet();
+
+            while ($row = $lineSet->fetch()) {
+                $activeIndividual[$row['appname'] . '^' . $row['appkey']] = true;
+            }
+
+            // 4. Hitung total unik dokumen aktif
+            $total = count($activeIndividual);
+
+            // 5. Kembalikan response JSON
+            Set::throws(["totalassignments" => $total]);
+
+        } catch (Exception $e) {
+            error_log("Error in TotalAssignments: " . $e->getMessage());
+            Set::throws(["totalassignments" => 0]);
+        }
+    }
+
+
+
+    private static function _initializeFreshWorkflow($wfname, $table, $tableid, $loginuser)
+    {
+        // 1. Cek apakah sudah ada tracking sebelumnya
+        $existing = (new Set())->useTransactionManager()->MboSetRemote('mxswftracking')
+            ->where("wfname = ? AND appname = ? AND appkey = ?", $wfname, $table, $tableid)
+            ->getMboSet()->counts();
+        
+        if ($existing > 0) {
+            return; // Sudah pernah di-init, abaikan.
+        }
+
+        // 2. Cari node START
+        $startNode = (new Set())->useTransactionManager()->MboSetRemote('mxswfnode')
+            ->where("wfname = ? AND nodetype = 'START'", $wfname)
+            ->getMboSet()->fetch();
+        
+        if (!$startNode) return;
+        $startNodeline = $startNode['nodeline'];
+
+        // 3. Telusuri alur otomatis melewati START dan menembus CONDITION secara aman
+        // Kita buat helper kecil untuk mencari node operasional pertama (TASK/INPUT)
+        $targetNodeline = self::_findFirstOperationalNode($startNodeline, $wfname, $table, $tableid);
+
+        if (empty($targetNodeline)) return;
+
+        // 4. Ambil Properti Role & Action dari node target pertama tersebut
+        $roleData = (new Set())->useTransactionManager()->MboSetRemote('mxswfnoderole r')
+            ->setRelationship('mxswfrole s', 'r.mxsrole = s.mxsrole')
+            ->where("r.wfname = ? AND r.nodeline = ?", $wfname, $targetNodeline)
+            ->MboRemote('r.mxsrole, r.nodetitle, s.value, s.type, s.followuprule')
+            ->getMboSet()->fetch();
+
+        $roleId       = $roleData['mxsrole'] ?? '';
+        $rawRoleVal   = $roleData['value'] ?? '';
+        $roleType     = $roleData['type'] ?? 'PERSON';
+        $followUpRule = $roleData['followuprule'] ?? 'ONE';
+
+        // Resolusi nilai role (menangani FIELDNAME, FIELDGROUP, PERSON, dll)
+        $roleValue = self::_resolveRoleValue($roleType, $rawRoleVal, $table, $tableid);
+
+        // Ambil Instruction dan Action dari garis panah (action) yang mengarah ke target node ini
+        $actionData = (new Set())->useTransactionManager()->MboSetRemote('mxswfaction')
+            ->where("wfname = ? AND tonodeline = ?", $wfname, $targetNodeline)
+            ->MboRemote('action, instruction')
+            ->getMboSet()->fetch();
+
+        $roleAction  = $actionData['action'] ?? 'INIT';
+        $instruction = $actionData['instruction'] ?? '';
+        $enterdate   = Xbo::setEnterDate();
+
+        // 5. INSERT OTOMATIS KE mxswftracking
+        (new Set())->useTransactionManager()->MboSetRemote("mxswftracking")
+            ->setValue("mxsrole", $roleId)
+            ->setValue("rolevalue", $roleValue)
+            ->setValue("wfname", $wfname)
+            ->setValue("appname", $table)
+            ->setValue("appkey", $tableid)
+            ->setValue("currentnodeline", $targetNodeline)
+            ->setValue("hasstop", "N")
+            ->setValue("enterdate", $enterdate)
+            ->setValue("changeby", $loginuser)
+            ->setValue("roleaction", $roleAction)
+            ->setValue("followuprule", $followUpRule)
+            ->add();
+
+        // 6. Update Status Dokumen & Posisi ke Task Pertama
+        self::setDocStatus($table, $tableid, $targetNodeline, $roleAction, $instruction, $enterdate, $loginuser, $roleValue);
+
+        // 7. Jika role berupa PERSONGROUP, populate juga trackingline
+        if ($roleType === 'PERSONGROUP') {
+            $teamSet = (new Set())->useTransactionManager()->MboSetRemote("empteam")
+                ->setRelationship("mxsusers", "empteam.personid = mxsusers.personid")
+                ->setRelationship("teams", "teams.teamnum = empteam.teamnum")
+                ->where("teams.teamnum = ?", $roleValue)
+                ->MboRemote("mxsusers.userid, teams.teamnum")
+                ->getMboSet();
+
+            $cnt = $teamSet->counts();
+            for ($i = 0; $i < $cnt; $i++) {
+                $member = $teamSet->getMbo();
+                (new Set())->useTransactionManager()->MboSetRemote("mxswftrackingline")
+                    ->setValue("mxsrole", $roleId)
+                    ->setValue("userid", $member->getString("userid"))
+                    ->setValue("teamnum", $member->getString("teamnum"))
+                    ->setValue("wfname", $wfname)
+                    ->setValue("appname", $table)
+                    ->setValue("appkey", $tableid)
+                    ->setValue("currentnodeline", $targetNodeline)
+                    ->setValue("didaction", "N")
+                    ->add();
+            }
+        }
+    }
+    // Helper 1: Menelusuri node START / CONDITION secara rekursif hingga menemukan Task/Input pertama
+    private static function _findFirstOperationalNode($currentNodeLine, $wfname, $table, $tableid)
+    {
+        $node = (new Set())->useTransactionManager()->MboSetRemote('mxswfnode')
+            ->where("wfname = ? AND nodeline = ?", $wfname, $currentNodeLine)
+            ->MboRemote('nodetype')
+            ->getMboSet()->fetch();
+
+        if (!$node) return null;
+        $nodeType = strtoupper($node['nodetype']);
+
+        // Jika node adalah TASK atau INPUT, inilah target operasionalnya!
+        if ($nodeType === 'TASK' || $nodeType === 'INPUT') {
+            return $currentNodeLine;
+        }
+
+        // Jika node adalah START atau CONDITION / MULTICONDITION, cari jalur berikutnya
+        if ($nodeType === 'START') {
+            $action = (new Set())->useTransactionManager()->MboSetRemote('mxswfaction')
+                ->where("wfname = ? AND nodeline = ?", $wfname, $currentNodeLine)
+                ->MboRemote('tonodeline')
+                ->getMboSet()->fetch();
+            return $action ? self::_findFirstOperationalNode($action['tonodeline'], $wfname, $table, $tableid) : null;
+        }
+
+        if ($nodeType === 'CONDITION') {
+            // Evaluasi kondisi pakai fungsi yang sudah ada
+            $isMeet = self::IsConditionMeet($currentNodeLine, $wfname, $table, $tableid);
+            $isNeg = ($isMeet > 0) ? 'N' : 'Y';
+
+            $action = (new Set())->useTransactionManager()->MboSetRemote('mxswfaction')
+                ->where("wfname = ? AND nodeline = ? AND isnegative = ?", $wfname, $currentNodeLine, $isNeg)
+                ->MboRemote('tonodeline')
+                ->getMboSet()->fetch();
+            return $action ? self::_findFirstOperationalNode($action['tonodeline'], $wfname, $table, $tableid) : null;
+        }
+
+        if ($nodeType === 'MULTICONDITION') {
+            $matched = self::IsMultiConditionMeet($currentNodeLine, $wfname, $table, $tableid);
+            return $matched ? self::_findFirstOperationalNode($matched->tonodeline, $wfname, $table, $tableid) : null;
+        }
+
+        return null;
+    }
+
+    // Helper 2: Menerjemahkan tipe role (PERSON, FIELDNAME, dll) menjadi string user/team target
+    private static function _resolveRoleValue($roleType, $rawRoleVal, $table, $tableid)
+    {
+        if ($roleType === 'PERSON') {
+            return self::CheckUsernamePerson($rawRoleVal);
+        }
+        if ($roleType === 'FIELDNAME') {
+            $table2 = ($table == "receiving") ? "po" : $table;
+            $tableIdName = $table2 . "id";
+            $val = (new Set())->useTransactionManager()->MboSetRemote($table2)
+                ->where("$tableIdName = ?", $tableid)
+                ->MboRemote($rawRoleVal)
+                ->getMboSet()->getMbo()->getString($rawRoleVal);
+            return self::CheckUsernamePerson($val);
+        }
+        return $rawRoleVal; // Untuk PERSONGROUP / FIELDGROUP
+    }
+
+
 
 	public static function IsMultiConditionMeet($nodeline, $wfname, $table, $tableid)
     {
         // Ambil semua branch, urutkan by sortorder ASC, default branch paling akhir
+
+        //debug
+      
         $set = new Set();
         $branchSet = $set->useTransactionManager()
             ->MboSetRemote("mxswfaction")
@@ -101,66 +310,58 @@ class MaxesWorkflow {
 	public function buildActionSet($isCondition, $tonl, $wfname, $table, $tableid)
     {
         $condmxswfactionSet = null;
-        
-        // ── EXISTING: CONDITION (binary) ──────────────────────
         if ($isCondition == "CONDITION") {
+       
             $countisCondMeet = MaxesWorkflow::IsConditionMeet($tonl, $wfname, $table, $tableid);
-            if ($countisCondMeet > 0) {
-                $condwfObj = new MaxesWorkflow();
-                $cset = new Set();
-                $condtoNodeLineSet = $cset->useTransactionManager()
-                    ->MboSetRemote("mxswfaction")
-                    ->setWhere("wfname='$wfname' and isnegative='N' and nodeline='$tonl'")
-                    ->MboRemote("tonodeline")
-                    ->MboRemote("action")
-                    ->getMboSet();
-                $c2nl = $condtoNodeLineSet->getMbo();
-                $condtoNodeLine = $c2nl->getString("tonodeline");
-                $action = $c2nl->getString("action");
-                $condmxswfactionSet = $condwfObj->sqlWf($tonl, $wfname, "and isnegative='N'");
-            } else {
-                $condwfObj = new MaxesWorkflow();
-                $cset = new Set();
-                $condtoNodeSet = $cset->useTransactionManager()
-                    ->MboSetRemote("mxswfaction")
-                    ->setRelationship("mxswfnode", "mxswfaction.wfname = mxswfnode.wfname and mxswfaction.tonodeline = mxswfnode.nodeline")
-                    ->setWhere("mxswfaction.wfname='$wfname' and mxswfaction.isnegative='Y' and mxswfaction.nodeline='$tonl'")
-                    ->MboRemote("mxswfaction.tonodeline")
-                    ->MboRemote("mxswfnode.nodetype")
-                    ->MboRemote("mxswfaction.action")
-                    ->getMboSet();
+            $isNeg = ($countisCondMeet > 0) ? 'N' : 'Y';
 
-                $condToNode     = $condtoNodeSet->getMbo();
-                $condtoNodeLine = $condToNode->getString("tonodeline");
-                $nodetype       = $condToNode->getString("nodetype");
-                $action         = $condToNode->getString("action");
+            // 1. Ambil target koneksi berdasarkan hasil evaluasi (YES = 'N', NO = 'Y')
+            $cset = new Set();
+            $condtoNodeSet = $cset->useTransactionManager()
+                ->MboSetRemote("mxswfaction")
+                ->setRelationship("mxswfnode", "mxswfaction.wfname = mxswfnode.wfname and mxswfaction.tonodeline = mxswfnode.nodeline")
+                ->setWhere("mxswfaction.wfname='$wfname' and mxswfaction.isnegative='$isNeg' and mxswfaction.nodeline='$tonl'")
+                ->MboRemote("mxswfaction.tonodeline, mxswfaction.action, mxswfnode.nodetype")
+                ->getMboSet();
 
-                if ($nodetype == "TASK") {
-                    $condmxswfactionSet = $condwfObj->sqlWf($tonl, $wfname, "and isnegative='Y'");
+            $condToNode     = $condtoNodeSet->getMbo();
+            $condtoNodeLine = $condToNode->getString("tonodeline");
+            $action         = $condToNode->getString("action");
+            $targetNodeType = strtoupper($condToNode->getString("nodetype") ?? '');
+
+            // 2. REKURSIF: Jika target berikutnya MASIH BERUPA CONDITION / MULTICONDITION
+            if ($targetNodeType === "CONDITION" || $targetNodeType === "MULTICONDITION") {
+                $a = new MaxesWorkflow();
+                $b = $a->buildActionSet($targetNodeType, $condtoNodeLine, $wfname, $table, $tableid);
+                
+                // Ambil hasil mutlak dari ujung rantai rekursif
+                $this->mxswfactionSet     = $b->mxswfactionSet;
+                $this->newcurrentnodeline = $b->newcurrentnodeline;
+                $this->roleaction         = $b->roleaction;
+                $this->wfname             = $wfname;
+                return $this;
+            } 
+            // 3. TARGET ADALAH NODE OPERASIONAL (TASK / INPUT / STOP)
+            else {
+                if ($targetNodeType === 'STOP') {
+                    $this->mxswfactionSet     = null;
+                    $this->newcurrentnodeline = $condtoNodeLine;
+                    $this->roleaction         = 'STOP';
+                    $this->wfname             = $wfname;
                 } else {
-                    if ($nodetype == "CONDITION") {
-                        $countisCondMeet = MaxesWorkflow::IsConditionMeet($condtoNodeLine, $wfname, $table, $tableid);
-                        $a = new MaxesWorkflow();
-                        $b = $a->buildActionSet($nodetype, $condtoNodeLine, $wfname, $table, $tableid);
-                        $condmxswfactionSet = $b->mxswfactionSet;
-                        $condtoNodeLine     = $b->newcurrentnodeline;
-                    }
-                    // ── NEW: nested MULTICONDITION di dalam CONDITION ──
-                    if ($nodetype == "MULTICONDITION") {
-                        $a = new MaxesWorkflow();
-                        $b = $a->buildActionSet($nodetype, $condtoNodeLine, $wfname, $table, $tableid);
-                        $condmxswfactionSet = $b->mxswfactionSet;
-                        $condtoNodeLine     = $b->newcurrentnodeline;
-                    }
+
+                    
+                    $condwfObj = new MaxesWorkflow();
+                    // Ambil actionSet dari jalur yang terpilih ($isNeg)
+                    $this->mxswfactionSet     = $condwfObj->sqlWf($tonl, $wfname, "and isnegative='$isNeg'");
+                    $this->newcurrentnodeline = $condtoNodeLine;
+                    $this->roleaction         = $action;
+                    $this->wfname             = $wfname;
                 }
             }
-
-            $this->mxswfactionSet    = $condmxswfactionSet;
-            $this->newcurrentnodeline = $condtoNodeLine;
-            $this->roleaction        = $action;
         }
 
-        // ── NEW: MULTICONDITION (multi-branch) ────────────────
+        // ─ NEW: MULTICONDITION (multi-branch) ──
         elseif ($isCondition == "MULTICONDITION") {
 
             $matchedBranch = MaxesWorkflow::IsMultiConditionMeet($tonl, $wfname, $table, $tableid);
@@ -202,10 +403,11 @@ class MaxesWorkflow {
                 $this->roleaction        = $action;
             }
         }     
-        // ── ELSE: TASK / INPUT / STOP ────────────────────────
+        // ─ ELSE: TASK / INPUT / STOP ──
         // Node tujuan bukan CONDITION/MULTICONDITION.
         else {
             if($isCondition == "INPUT"){
+
                 $nodeline = $tonl;
                 $table    = !empty($_POST['wfxboset']) ? explode('^', $_POST['wfxboset'])[0] : '';
                 $tableid  = !empty($_POST['wfxboset']) ? explode('^', $_POST['wfxboset'])[1] : '';
@@ -224,13 +426,14 @@ class MaxesWorkflow {
                    exit;
                 } 
             }
+           
             // Cek apakah node tujuan adalah STOP
             $targetType = (new Set())->useTransactionManager()
                 ->MboSetRemote("mxswfnode")
                 ->setWhere("wfname='$wfname' AND nodeline='$tonl'")
                 ->MboRemote("nodetype")
                 ->getMboSet()->getMbo()->getString("nodetype");
-
+   
             if (strtoupper($targetType) === 'STOP') {
                 // STOP node — tidak ada outgoing action, tidak ada role
                 // Set flag khusus agar continueWorkFlow() tahu workflow selesai
@@ -240,151 +443,83 @@ class MaxesWorkflow {
                 $this->wfname             = $wfname;
             } else {
                 // TASK / INPUT — advance normal
+
+                
                 $condwfObj = new MaxesWorkflow();
                 $this->mxswfactionSet     = $condwfObj->sqlWf($tonl, $wfname);
                 $this->newcurrentnodeline = $tonl;
                 $this->roleaction         = null;
                 $this->wfname             = $wfname;
+
             }
         }
 
         return $this;
     }
 		
-	public function ReplaceConditionOption($tonl, $wfname, $table, $tableid)
-    {
-        $wfname  = $wfname;
-        $table   = $table;
-        $tableid = $tableid;
-
-        // Cek nodetype dari tonl
-        $setType = new Set();
-        $nodeType = $setType->useTransactionManager()
-            ->MboSetRemote("mxswfnode")
-            ->setWhere("nodeline='$tonl' AND wfname='$wfname'")
-            ->MboRemote("nodetype")
-            ->getMboSet()
-            ->getMbo()
-            ->getString("nodetype");
-
-        // ── NEW: Handle MULTICONDITION ─────────────────────────
-        if ($nodeType === "MULTICONDITION") {
-            $matchedBranch = MaxesWorkflow::IsMultiConditionMeet($tonl, $wfname, $table, $tableid);
-
-            if ($matchedBranch === null) {
-                // Tidak ada match — return kosong
-                $this->tonodeline  = null;
-                $this->nodetype    = null;
-                $this->action      = null;
-                $this->instruction = null;
-                return $this;
-            }
-
-            $this->ismeet    = 1;
-            $this->tonodeline = $matchedBranch->tonodeline;
-            $this->action     = $matchedBranch->action;
-            $this->instruction = $matchedBranch->instruction;
-
-            // Cek apakah target matched branch juga condition
-            $setCheckType2 = new Set();
-            $targetNodetype = $setCheckType2->useTransactionManager()
-                ->MboSetRemote("mxswfnode")
-                ->setWhere("nodeline='$this->tonodeline' AND wfname='$wfname'")
-                ->MboRemote("nodetype")
-                ->getMboSet()
-                ->getMbo()
-                ->getString("nodetype");
-
-            $this->nodetype = $targetNodetype;
-
-            if ($targetNodetype === "CONDITION" || $targetNodetype === "MULTICONDITION") {
-                // Rekursif
-                $e = new MaxesWorkflow();
-                $r = $e->ReplaceConditionOption($this->tonodeline, $wfname, $table, $tableid);
-                $this->tonodeline  = $r->tonodeline;
-                $this->nodetype    = $r->nodetype;
-                $this->action      = $r->action;
-                $this->instruction = $r->instruction;
-            } else {
-                // Target adalah TASK — ambil role
-                $set3 = new Set();
-                $ssSet = $set3->useTransactionManager()
-                    ->MboSetRemote("mxswfrole")
-                    ->setRelationship("mxswfnoderole", "mxswfrole.mxsrole = mxswfnoderole.mxsrole")
-                    ->setWhere("mxswfnoderole.wfname = '$wfname' AND mxswfnoderole.nodeline='$this->tonodeline'")
-                    ->MboRemote("mxswfnoderole.mxsrole")
-                    ->MboRemote("value")
-                    ->MboRemote("type")
-                    ->getMboSet();
-
-                $ss = $ssSet->getMbo();
-                $value = $ss->getString("value");
-                $this->rolevalue = MaxesWorkflow::CheckUsernamePerson($value);
-                $this->roleid    = $ss->getString("mxsrole");
-                $this->roletype  = $ss->getString("type");
-            }
-
-            return $this;
-        }
-
-        // ── EXISTING: Handle CONDITION (binary) — tidak diubah ─
-        $countisCondMeet = MaxesWorkflow::IsConditionMeet($tonl, $wfname, $table, $tableid);
-        $condwfObj = new MaxesWorkflow();
-        $cset = new Set();
-        $condtoNodeSet = $cset->useTransactionManager()
-            ->MboSetRemote("mxswfaction")
-            ->setRelationship("mxswfnode", "mxswfaction.wfname = mxswfnode.wfname and mxswfaction.tonodeline = mxswfnode.nodeline");
-
-        if ($countisCondMeet == 0) {
-            $condtoNodeSet = $condtoNodeSet->setWhere("mxswfaction.wfname='$wfname' and mxswfaction.isnegative='Y' and mxswfaction.nodeline='$tonl'");
-        } else {
-            $condtoNodeSet = $condtoNodeSet->setWhere("mxswfaction.wfname='$wfname' and mxswfaction.isnegative='N' and mxswfaction.nodeline='$tonl'");
-        }
-
-        $condtoNodeSet = $condtoNodeSet
-            ->MboRemote("mxswfaction.tonodeline")
-            ->MboRemote("mxswfnode.nodetype")
-            ->MboRemote("mxswfaction.action")
-            ->MboRemote("mxswfaction.instruction")
-            ->getMboSet();
-
-        $this->ismeet    = $countisCondMeet;
-        $condToNode      = $condtoNodeSet->getMbo();
-        $this->nodetype  = $condToNode->getString("nodetype");
-        $this->tonodeline = $condToNode->getString("tonodeline");
-
-        if ($this->nodetype == "CONDITION" || $this->nodetype == "MULTICONDITION") {
-            $e = new MaxesWorkflow();
-            $r = $e->ReplaceConditionOption($this->tonodeline, $wfname, $table, $tableid);
-            $this->tonodeline  = $r->tonodeline;
-            $this->nodetype    = $r->nodetype;
-            $this->wfname      = $wfname;
-            $this->table       = $table;
-            $this->tableid     = $tableid;
-        } else {
-            $this->action      = $condToNode->getString("action");
-            $this->isnegative  = "N";
-            $this->instruction = $condToNode->getString("instruction");
-
-            $set3 = new Set();
-            $ssSet = $set3->useTransactionManager()
-                ->MboSetRemote("mxswfrole")
-                ->setRelationship("mxswfnoderole", "mxswfrole.mxsrole = mxswfnoderole.mxsrole")
-                ->setWhere("mxswfnoderole.wfname = '$wfname' AND mxswfnoderole.nodeline='$this->tonodeline'")
-                ->MboRemote("mxswfnoderole.mxsrole")
-                ->MboRemote("value")
-                ->MboRemote("type")
-                ->getMboSet();
-
-            $ss = $ssSet->getMbo();
-            $value = $ss->getString("value");
-            $this->rolevalue = MaxesWorkflow::CheckUsernamePerson($value);
-            $this->roleid    = $ss->getString("mxsrole");
-            $this->roletype  = $ss->getString("type");
-        }
-
-        return $this;
-    }
+	public function ReplaceConditionOption($tonl, $wfname, $table, $tableid){
+			$countisCondMeet = MaxesWorkflow::IsConditionMeet($tonl, $wfname, $table, $tableid);
+			$cset = new Set();
+			$condtoNodeSet = $cset->useTransactionManager()->MboSetRemote("mxswfaction")
+			->setRelationship("mxswfnode", "mxswfaction.wfname = mxswfnode.wfname and mxswfaction.tonodeline = mxswfnode.nodeline");
+			
+			if($countisCondMeet == 0){
+				$condtoNodeSet = $condtoNodeSet->setWhere("mxswfaction.wfname='$wfname' and mxswfaction.isnegative='Y' and mxswfaction.nodeline='$tonl'");
+			}else{
+				$condtoNodeSet = $condtoNodeSet->setWhere("mxswfaction.wfname='$wfname' and mxswfaction.isnegative='N' and mxswfaction.nodeline='$tonl'");
+			}
+			
+			$condtoNodeSet = $condtoNodeSet->MboRemote("mxswfaction.tonodeline, mxswfnode.nodetype, mxswfaction.action, mxswfaction.instruction")->getMboSet();
+			
+			$this->ismeet = $countisCondMeet;
+			$condToNode = $condtoNodeSet->getMbo();
+			$this->tonodeline = $condToNode->getString("tonodeline");
+			$this->nodetype = $condToNode->getString("nodetype");
+			
+			// ── REKURSIF JIKA TARGET MASIH CONDITION ──
+			if($this->nodetype == "CONDITION"){
+				$e = new MaxesWorkflow();
+				$r = $e->ReplaceConditionOption($this->tonodeline, $wfname, $table, $tableid);
+				
+				// ── PERBAIKAN: SALIN SEMUA PROPERTI HASIL REKURSIF ──
+				$this->tonodeline  = $r->tonodeline;
+				$this->nodetype    = $r->nodetype;
+				$this->action      = $r->action;
+				$this->instruction = $r->instruction;
+				$this->rolevalue   = $r->rolevalue;
+				$this->roleid      = $r->roleid;
+				$this->roletype    = $r->roletype;
+				$this->wfname      = $wfname;
+				$this->table       = $table;
+				$this->tableid     = $tableid;
+			} else {
+				// JIKA SUDAH SAMPAI DI NODE OPERASIONAL (TASK / STOP)
+				$this->action      = $condToNode->getString("action");
+				$this->isnegative  = "N";
+				$this->instruction = $condToNode->getString("instruction");
+				
+				// Ambil Role dari node tujuan akhir
+				$ssSet = (new Set())->useTransactionManager()->MboSetRemote("mxswfrole")
+					->setRelationship("mxswfnoderole", "mxswfrole.mxsrole = mxswfnoderole.mxsrole")
+					->setWhere("mxswfnoderole.wfname = '".$wfname."' and mxswfnoderole.nodeline='".$this->tonodeline."'")
+					->MboRemote("mxswfnoderole.mxsrole, mxswfrole.value, mxswfrole.type")
+					->getMboSet();
+				
+				$ss = $ssSet->getMbo();
+				if ($ss) {
+					$value           = $ss->getString("value");
+					$this->rolevalue = MaxesWorkflow::CheckUsernamePerson($value);
+					$this->roleid    = $ss->getString("mxsrole");
+					$this->roletype  = $ss->getString("type");
+				} else {
+					$this->rolevalue = null;
+					$this->roleid    = null;
+					$this->roletype  = null;
+				}
+			}
+			
+			return $this;
+		}
 
 	public static function ConditionUpdates($wfname, $currentnodeline, $table, $tableid, $loginuser, $hasstop)
 	{
@@ -823,7 +958,7 @@ class MaxesWorkflow {
     {
         if (empty($paginatedItems)) return [];
 
-        $keysByApp =[];
+        $keysByApp = [];
         // Kelompokkan ID berdasarkan nama tabel
         foreach ($paginatedItems as $item) {
             $appName = strtoupper($item['appname']);
@@ -831,25 +966,29 @@ class MaxesWorkflow {
             $keysByApp[$actualTable][] = $item['appkey'];
         }
 
-        $masterAppData =[];
-        // Looping hanya berdasarkan jumlah jenis aplikasi (PO, WO, dll)
+        $masterAppData = [];
+        // Looping hanya berdasarkan jumlah jenis aplikasi (PO, WO, DOCTICKET, dll)
         foreach ($keysByApp as $tableName => $keys) {
             $uniqueKeys = array_unique($keys);
             $tableIdName = strtolower($tableName) . "id";
             $tableNumName = ($tableName == "WORKORDER") ? "wonum" : strtolower($tableName) . "num";
 
-            $selectCols = "{$tableIdName}, description, docnotice, docsentby, {$tableNumName}";
+            // ─ PERBAIKAN: Tambahkan koma di antara description dan {$tableNumName} ─
+            $selectCols = "{$tableIdName}, {$tableNumName}, description, docnotice, docsentby";
+            
+            // Kolom ekstra khusus modul PO/RECEIVING
             if ($tableName == "PO") { 
                 $selectCols .= ", docnotice2, docsentby2"; 
             }
 
-            // Query IN yang super cepat!
+            // Query IN yang super cepat
             $appData = (new Set())->useTransactionManager()->MboSetRemote($tableName)
                 ->whereIn($tableIdName, $uniqueKeys)
                 ->MboRemote($selectCols)
                 ->getMboSet()
                 ->fetchDataAssoc($tableIdName); 
-
+            //echo json_encode($appData);
+            //exit;
             $masterAppData[$tableName] = $appData;
         }
 
@@ -913,37 +1052,44 @@ class MaxesWorkflow {
 
 	public static function ProcessWorkflow($xboset = null, $islinkwf = null)
     {
-        // ── 1. Parse semua POST params ke satu array ──────────
+        
+        // ─ 1. Parse semua POST params ke satu array 
         $p = self::_parseParams();
-   
-        // ── 2. Get active workflow name ───────────────────────
+
+        // ─ 2. Get active workflow name ─
         $wfname = self::_getActiveWfName($p['table'], $p['mboset']);
+
         if (empty($wfname)) {
             if ($islinkwf == 'y') return;
             Set::throws(['msg' => 'wfdoesnotexist']);
             return;
         }
+        
         $p['wfname'] = $wfname;
+        
+        // ── 3. A. INISIALISASI OTOMATIS JIKA FRESH RECORD ──
+        // Menyimpan tracking pertama & instruction begitu dokumen masuk/disave
+        
+        self::_initializeFreshWorkflow($wfname, $p['table'], $p['tableid'], $loginuser);
 
-        // ── 3. Handle continue workflow (user sudah pilih action) ──
+        // ─ 3. B. Handle continue workflow (user sudah pilih action) ─
         if (isset($_POST['xxtonodeline']) && isset($_POST['xxwfname'])) {
-            $passPOST = $_POST;
             self::_handleContinue($p);
         }
-      
-        // ── 4. Get current tracking state ─────────────────────
+        
+        // ─ 4. Get current tracking state 
         $tracking = self::_getCurrentTracking($wfname, $p['table'], $p['tableid']);
         
-        // ── 5. Already stopped? ───────────────────────────────
-        if ($tracking['hasstop'] == 'Y') {
-            if ($islinkwf == 'y') return;
+        // ─ 5. Already stopped? 
+        if ($tracking['hasstop'] === 'Y') {
+            if ($islinkwf === 'y') return;
             Set::throws(['msg' => 'wfnodestop']);
             return;
         }
         
-        // ── 6. Resolve & render next node ─────────────────────
+        // ─ 6. Resolve & render next node (Fresh record maupun In-Progress)
         self::_resolveAndRenderNextNode(
-            $tracking['currentnodeline'],
+            $tracking['currentnodeline'], // Kalau fresh record, nilainya null
             $wfname,
             $p['table'],
             $p['tableid'],
@@ -1001,24 +1147,41 @@ class MaxesWorkflow {
 	private static function _getActiveWfName($table, $mboset = null)
     {
         $appname = !empty($mboset) ? $mboset : $table;
-        $set = (new Set())->useTransactionManager()
+        $wfSet = (new Set())->useTransactionManager()
             ->MboSetRemote('mxsworkflow')
             ->setWhere("appname='$appname' and isactive='Y'")
             ->MboRemote('mxsworkflow.wfname')
             ->getMboSet();
-        return $set->getMbo()->getString('wfname');
+        $wf = $wfSet->getMbo();
+        $wfname = $wf->getString("wfname");
+      
+        return $wfname;
     }
 
 	private static function _getCurrentTracking($wfname, $table, $tableid)
     {
-        $maxDateSet = (new Set())->useTransactionManager()
 
-            ->MboSetRemote('mxswftracking')
+      
+        // 1. Ambil ID tracking terakhir
+        $maxDateSet = (new Set())->useTransactionManager()->MboSetRemote('mxswftracking')
             ->setWhere("wfname='$wfname' and appname='$table' and appkey='$tableid'")
             ->MboRemote('max(mxswftrackingid) as mxswftrackingid')
             ->getMboSet();
-        $mxswftrackingid = $maxDateSet->getMbo()->getString('mxswftrackingid');
+        
 
+        $mbo = $maxDateSet->getMbo();
+        $mxswftrackingid = $mbo ? $mbo->getString('mxswftrackingid') : null;
+        
+        // ── SOLUSI: JIKA RECORD BELUM PERNAH ADA (FRESH RECORD) ──
+        if (empty($mxswftrackingid)) {
+            return [
+                'roleid'          => null,
+                'currentnodeline' => null, // Flag bagi ProcessWorkflow untuk start dari START node
+                'hasstop'         => 'N',
+            ];
+        }
+
+        // 2. Ambil detail baris tracking terakhir jika ada
         $trackingSet = (new Set())->useTransactionManager()
             ->MboSetRemote('mxswftracking')
             ->setWhere("appname='$table' and appkey='$tableid' and mxswftrackingid='$mxswftrackingid'")
@@ -1026,7 +1189,16 @@ class MaxesWorkflow {
             ->MboRemote('currentnodeline')
             ->MboRemote('hasstop')
             ->getMboSet();
+
         $row = $trackingSet->getMbo();
+
+        if (!$row) {
+            return [
+                'roleid'          => null,
+                'currentnodeline' => null,
+                'hasstop'         => 'N',
+            ];
+        }
 
         return [
             'roleid'          => $row->getString('mxsrole'),
@@ -1038,16 +1210,17 @@ class MaxesWorkflow {
 	private static function _resolveAndRenderNextNode($currentnodeline, $wfname, $table, $tableid, $islinkwf)
     {
         $continue = new MaxesWorkflow();
-       
+
+
         // Fresh start — belum ada tracking
         if (empty($currentnodeline)) {
-           
+
             $startSet = (new Set())->useTransactionManager()
                 ->MboSetRemote('mxswfnode')
                 ->setWhere("wfname='$wfname' and nodetype='START'")
                 ->MboRemote('nodeline')
                 ->getMboSet();
-
+            
             if ($startSet->counts() == 0) {
                 if ($islinkwf == 'y') return;
                 Set::throws(['msg' => 'wfcannotfindstartnode']);
@@ -1057,39 +1230,56 @@ class MaxesWorkflow {
             $nodeline   = $startSet->getMbo()->getString('nodeline');
            
             $nextnode   = $continue->continueWorkFlow($nodeline, $wfname, $table, $tableid);
-       
-            $currdesc   = (new Set())->useTransactionManager()
+           
+            if (is_array($nextnode)) {
+                $next_nodeline = $nextnode[0]->currentnodeline;
+               
+            }else{
+                $next_nodeline = $nodeline;
+            }
+           
+            $currdescSet   = (new Set())->useTransactionManager()
                 ->MboSetRemote('mxswfnode')
-                ->where("wfname=? AND nodeline=?" , $wfname, $nodeline)
-                ->getMboValue("description");
+                ->where("wfname=? AND nodeline=?" , $wfname, $next_nodeline)
+                ->getMboSet();
 
+           
+            $currdesc = $currdescSet->getMbo()->getString("description");
             if ($nextnode->msg == 'noassignment') {
                 echo json_encode($nextnode);
                 exit;
             }
 
+
+           
             $reparr = MaxesWorkflow::WFReports($wfname, $nodeline);
+            
             MaxesWorkflow::NextNode($nextnode, $reparr, $currdesc);
             return;
         }
         
+      
         // Lanjut dari node yang sudah ada
-        $nextnode = $continue->continueWorkFlow($currentnodeline, $wfname, $table, $tableid);
+        //debug1
        
-        
+        $nextnode = $continue->continueWorkFlow($currentnodeline, $wfname, $table, $tableid);
+      
+       
+       
         if($nextnode == null){
-            return;
+            Super::sendJsonResponse("error", "No Next Node defined!");
         }
         if ($nextnode->msg == 'noassignment') {
             if ($islinkwf == 'y') return;
             echo json_encode($nextnode);
-            exit;
+            return;
         }
 
         $currdesc = (new Set())->useTransactionManager()
             ->MboSetRemote('mxswfnode')
             ->setWhere("wfname='$wfname' and nodeline='$currentnodeline'")
             ->getMboSet()->getMbo()->getString('description');
+
         $reparr = MaxesWorkflow::WFReports($wfname, $currentnodeline);
         MaxesWorkflow::NextNode($nextnode, $reparr, $currdesc);
     }
@@ -1103,7 +1293,7 @@ class MaxesWorkflow {
     {
         extract($p);
 
-        // ── STOP ──────────────────────────────────────────────
+        // ─ STOP ─
         if ($nodetype == 'STOP'){
             $result = self::_handleStop($p);
            
@@ -1113,7 +1303,7 @@ class MaxesWorkflow {
             }
         }
 
-        // ── INPUT node submit — user sedang submit field values ──
+        // ─ INPUT node submit — user sedang submit field values ─
         // HANYA masuk sini kalau frontend explicitly POST nodetype=INPUT
         // DAN ada inputfields di POST (user sudah isi form input).
         // Ini berbeda dari nodetype=INPUT di nodeObj (node TUJUAN adalah INPUT)
@@ -1129,7 +1319,7 @@ class MaxesWorkflow {
             return;
         }
 
-        // ── Route by roletype ─────────────────────────────────
+        // ─ Route by roletype ─
         // Termasuk kasus nodetype=INPUT tanpa inputfields:
         // user act dari node sebelumnya, node TUJUAN adalah INPUT.
         // Handle sebagai TASK biasa — engine akan detect INPUT
@@ -1165,7 +1355,7 @@ class MaxesWorkflow {
             return;
         }
         if ($roletype == 'FIELDGROUP')  { 
-           
+        
             $result = self::_handleFieldGroup($p);  
             if($result == self::WAITING_MEMBER){
                 self::_handlePerson($p);
@@ -1237,7 +1427,7 @@ class MaxesWorkflow {
                 ->change();
 
             $flag = MaxesWorkflow::CheckAllMembersToFollow($wfname, $table, $tableid);
-            
+           
             // Semua sudah follow — commit tracking
             if ($flag == 1) {
                 MaxesWorkflow::updateLeadTime($table, $tableid, $wfname);
@@ -1357,7 +1547,7 @@ class MaxesWorkflow {
             ->setValue('roleaction',      $roleaction)
             ->add();
 
-        MaxesWorkflow::setDocStatus($table, $tableid, $currentnodeline, $roleaction, $instruction, $enterdate, $loginuser, $rolevalue);
+        //($table, $tableid, $currentnodeline, $roleaction, $instruction, $enterdate, $loginuser, $rolevalue);
         MaxesWorkflow::ConditionUpdates($wfname, $currentnodeline, $table, $tableid, $loginuser, $hasstop);
 
         // Insert tracking lines per team member
@@ -1452,125 +1642,104 @@ class MaxesWorkflow {
     // =========================================================
 
     private static function _handleFieldGroup($p)
-    {
-       
-        extract($p);
-        $hasstop = 'N';
-        if($nodetype == "STOP") $hasstop = "Y";
-        
-        // Check if the follow-up rule is "ALLFOLLOW"; the previous node cannot proceed 
-        // if there are members who have not yet followed up on the task.
-        $isAllFollow = self::_validateAllFollow($p);
-        if($isAllFollow == self::WAITING_MEMBER){
-            return self::WAITING_MEMBER;
-        }
+{
+    extract($p);
 
+    $loginuser = Xbo::getLoginUser();
+    $enterdate = Xbo::setEnterDate();
 
-        $table2   = ($table == 'receiving') ? 'po' : $table;
-        $tableidname2 = $table2 . 'id';
+    // 1. Tentukan tabel asal record
+    $table2       = ($table === "receiving") ? "po" : $table;
+    $tableidname2 = $table2 . "id";
 
-        MaxesWorkflow::updateLeadTime($table, $tableid, $wfname, $rolevalue);
-
-        // Multiple fields (comma-separated)
-        if (strpos($rolevalue, ',') !== false) {
-            $cols      = array_map('trim', explode(',', $rolevalue));
-            $fgSet     = (new Set())->useTransactionManager()->MboSetRemote($table2)->setWhere("$tableidname2='$tableid'");
-            foreach ($cols as $col) $fgSet = $fgSet->MboRemote($col);
-            $fgRow     = $fgSet->getMboSet()->getMbo();
-
-            $colvalr = [];
-            foreach ($cols as $col) {
-                $v = $fgRow->getString($col);
-                if (!empty($v)) $colvalr[] = $v;
-            }
-
-            if (empty($colvalr)) {
-                Set::throws(['msg' => 'noassignedperson', 'fieldname' => $rolevalue]);
-                return;
-            }
-
-            $userim = implode(', ', $colvalr);
-
-            // Tulis mxswftracking
-            (new Set())->useTransactionManager()
-                ->MboSetRemote('mxswftracking')
-                ->setValue('mxsrole',        $mxsrole)
-                ->setValue('rolevalue',       $userim)
-                ->setValue('wfname',          $wfname)
-                ->setValue('appname',         $table)
-                ->setValue('appkey',          $tableid)
-                ->setValue('currentnodeline', $currentnodeline)
-                ->setValue('hasstop',         $hasstop)
-                ->setValue('enterdate',       $enterdate)
-                ->setValue('changeby',        $loginuser)
-                ->setValue('followuprule',    $followuprule)
-                ->setValue('roleaction',      $roleaction)
-                ->add();
-
-            foreach ($colvalr as $userid) {
-                (new Set())->useTransactionManager()
-                    ->MboSetRemote('mxswftrackingline')
-                    ->setValue('mxsrole',        $mxsrole)
-                    ->setValue('userid',          $userid)
-                    ->setValue('teamnum',         $userim)
-                    ->setValue('wfname',          $wfname)
-                    ->setValue('appname',         $table)
-                    ->setValue('appkey',          $tableid)
-                    ->setValue('currentnodeline', $currentnodeline)
-                    ->setValue('didaction',       'N')
-                    ->add();
-            }
-
-            MaxesWorkflow::setDocStatus($table, $tableid, $currentnodeline, $roleaction, $instruction, $enterdate, $loginuser, $userim);
-            MaxesWorkflow::ConditionUpdates($wfname, $currentnodeline, $table, $tableid, $loginuser, $hasstop);
-            return;
-        }
-
-        // Single field
-        $fieldvalue = (new Set())->useTransactionManager()
-            ->MboSetRemote($table2)
-            ->setWhere("$tableidname2='$tableid'")
-            ->MboRemote($rolevalue)
-            ->getMboSet()->getMbo()->getString($rolevalue);
-
-        if (empty($fieldvalue)) {
-            Set::throws(['msg' => 'noassignedperson', 'fieldname' => $rolevalue]);
-            return;
-        }
-
-        $fieldvalue = MaxesWorkflow::CheckUsernamePerson($fieldvalue);
-
-        // Tulis mxswftracking
-        (new Set())->useTransactionManager()
-            ->MboSetRemote('mxswftracking')
-            ->setValue('mxsrole',        $mxsrole)
-            ->setValue('rolevalue',       $rolevalue)
-            ->setValue('wfname',          $wfname)
-            ->setValue('appname',         $table)
-            ->setValue('appkey',          $tableid)
-            ->setValue('currentnodeline', $currentnodeline)
-            ->setValue('hasstop',         $hasstop)
-            ->setValue('enterdate',       $enterdate)
-            ->setValue('changeby',        $loginuser)
-            ->setValue('followuprule',    $followuprule)
-            ->setValue('roleaction',      $roleaction)
-            ->add();
-
-        (new Set())->useTransactionManager()
-            ->MboSetRemote('mxswftrackingline')
-            ->setValue('mxsrole',        $mxsrole)
-            ->setValue('userid',          $fieldvalue)
-            ->setValue('teamnum',         $rolevalue)
-            ->setValue('wfname',          $wfname)
-            ->setValue('appname',         $table)
-            ->setValue('appkey',          $tableid)
-            ->setValue('currentnodeline', $currentnodeline)
-            ->setValue('didaction',       'N')
-            ->add();
-
-        MaxesWorkflow::setDocStatus($table, $tableid, $currentnodeline, $roleaction, $instruction, $enterdate, $loginuser, $rolevalue);
-        MaxesWorkflow::ConditionUpdates($wfname, $currentnodeline, $table, $tableid, $loginuser, $hasstop);
+    // 2. Ambil nilai-nilai field tim dari record aplikasi (misal kolom 'ownerteam')
+    $cols = array_map("trim", explode(",", $rolevalue));
+    $fgSet = (new Set())->useTransactionManager()->MboSetRemote($table2)->where("$tableidname2 = ?", $tableid);
+    
+    foreach ($cols as $col) {
+        $colKey = (strpos($col, ".") !== false) ? trim(explode(".", $col)[1]) : trim($col);
+        $fgSet  = $fgSet->MboRemote($colKey);
     }
+
+    $fgRowObj = $fgSet->getMboSet()->getMbo();
+    if (!$fgRowObj || empty($fgRowObj->data)) {
+        Set::throws(["msg" => "noassignedperson", "fieldname" => $rolevalue]);
+        return null;
+    }
+
+    // Kumpulkan nama-nama tim dari field tersebut
+    $teamNames = [];
+    foreach ($cols as $col) {
+        $colKey   = (strpos($col, ".") !== false) ? trim(explode(".", $col)[1]) : trim($col);
+        $teamVal  = trim($fgRowObj->getString($colKey) ?? '');
+        if (!empty($teamVal)) {
+            $teamNames[] = $teamVal;
+        }
+    }
+
+    if (empty($teamNames)) {
+        Set::throws(["msg" => "noassignedperson", "fieldname" => $rolevalue]);
+        return null;
+    }
+
+    $allTeamsLabel = implode(", ", $teamNames);
+
+    // 3. Update Lead Time & Simpan ke mxswftracking utama
+    self::updateLeadTime($table, $tableid, $wfname, $allTeamsLabel);
+
+    (new Set())->useTransactionManager()->MboSetRemote("mxswftracking")
+        ->setValue("mxsrole",         $roleid)
+        ->setValue("rolevalue",       $allTeamsLabel)
+        ->setValue("wfname",          $wfname)
+        ->setValue("appname",         $table)
+        ->setValue("appkey",          $tableid)
+        ->setValue("currentnodeline", $currentnodeline)
+        ->setValue("hasstop",         "N")
+        ->setValue("enterdate",       $enterdate)
+        ->setValue("changeby",        $loginuser)
+        ->setValue("followuprule",    $followuprule)
+        ->setValue("roleaction",      $roleaction)
+        ->add();
+
+    // 4. KUNCI PERBAIKAN: Resolve anggota tim asli ke mxswftrackingline (BUKAN isi nama team!)
+    foreach ($teamNames as $teamNum) {
+        $teamSet = (new Set())->useTransactionManager()
+            ->MboSetRemote("empteam")
+            ->setRelationship("mxsusers", "empteam.personid = mxsusers.personid")
+            ->setRelationship("teams",    "teams.teamnum = empteam.teamnum")
+            ->setWhere("teams.teamnum = '$teamNum'")
+            ->MboRemote("mxsusers.userid, teams.teamnum")
+            ->getMboSet();
+
+        $cnt = $teamSet->counts();
+        for ($i = 0; $i < $cnt; $i++) {
+            $member = $teamSet->getMbo();
+            $realUserId = $member->getString("userid");
+            
+            if (empty($realUserId)) continue;
+
+            // Masukkan USER ASLI ke kolom userid
+            (new Set())->useTransactionManager()->MboSetRemote("mxswftrackingline")
+                ->setValue("mxsrole",         $roleid)
+                ->setValue("userid",          $realUserId)    // <-- SEKARANG BERISI 'YANURARZAQA.GHIFFARI'
+                ->setValue("teamnum",         $teamNum)       // <-- BERISI 'UP2 PPK'
+                ->setValue("wfname",          $wfname)
+                ->setValue("appname",         $table)
+                ->setValue("appkey",          $tableid)
+                ->setValue("currentnodeline", $currentnodeline)
+                ->setValue("didaction",       "N")
+                ->add();
+        }
+    }
+
+    // 5. Update Status Dokumen
+    self::setDocStatus($table, $tableid, $currentnodeline, $roleaction, $instruction, $enterdate, $loginuser, $allTeamsLabel);
+
+    // 6. Cek & jalankan condition lanjutan jika ada
+    self::ConditionUpdates($wfname, $currentnodeline, $table, $tableid, $loginuser, "N");
+
+    return true;
+}
 
 
 	// =========================================================
@@ -1672,7 +1841,7 @@ class MaxesWorkflow {
         }
 
 
-        // ── 1. Decode fields dari POST ────────────────────────
+        // ─ 1. Decode fields dari POST ──
         $rawFields = $_POST['inputfields'] ?? null;
         if (empty($rawFields)) {
             Set::throws(['msg' => 'inputvalidationfailed', 'message' => 'No input fields received.']);
@@ -1684,7 +1853,7 @@ class MaxesWorkflow {
             return;
         }
 
-        // ── 2. Validasi tidak kosong ──────────────────────────
+        // ─ 2. Validasi tidak kosong ─
         foreach ($inputFields as $field) {
             if (($field['isrequired'] ?? 'Y') !== 'Y') continue;
             if (empty($field['value'])) {
@@ -1698,7 +1867,7 @@ class MaxesWorkflow {
         }
        
 
-        // ── 3. UPDATE setiap field ke tabel terkait ───────────
+        // ─ 3. UPDATE setiap field ke tabel terkait ─
         foreach ($inputFields as $field) {
             $tbl    = $field['tablename'];
             $col    = $field['columnname'];
@@ -1712,7 +1881,7 @@ class MaxesWorkflow {
                 ->change();
         }
 
-        // ── 4. Log tracking INPUT node selesai ────────────────
+        // ─ 4. Log tracking INPUT node selesai ──
      
         //Tulis MXSwftracking
         if(empty($mxsrole)) $mxsrole = Super::getParam("mxsrole");
@@ -1751,9 +1920,12 @@ class MaxesWorkflow {
 
 	public static function NextNode($nextnode, $reportlist=null, $currdesc=null){
 		
-		// ── INPUT NODE intercept ──────────────────────────────
+       
+		// ─ INPUT NODE intercept ──
 		if (is_array($nextnode)) {
-			foreach ($nextnode as $node) {
+            
+            foreach ($nextnode as $node) {
+
 				if (($node->nodetype ?? '') === 'INPUT') {
 
 					$wfname   = $node->wfname ?? '';
@@ -1787,7 +1959,9 @@ class MaxesWorkflow {
 				}
 			}
 		}
-		// ── End INPUT NODE intercept ──────────────────────────
+
+   
+		// ─ End INPUT NODE intercept ─
 		return Set::throws(["msg"=>"wfnodeexist", "nodeObj"=>$nextnode, "reportlist"=>$reportlist, "currdesc"=>$currdesc]);
 	}
 
@@ -1814,36 +1988,39 @@ class MaxesWorkflow {
 		
 	}
 		
-	public static function setDocStatus($table, $tableid, $docprocessnum, $docstatus, $docnotice, $docarrival, $docsentby, $docposition){
-	
-		$table2 = null;
-		if($table == "receiving") $table2 = "po";
-		else { $table2 = $table; }
-		$tableidname = $table2."id";
-		
-		if($table != "receiving"){
-			if($docstatus == null || $docstatus == "null"){
-				 (new Set())->useTransactionManager()->MboSetRemote($table2)->setWhere("$tableidname = '$tableid'")->setValue("docprocessnum", $docprocessnum)
-				->setValue("docnotice", $docnotice)->setValue("docarrival", $docarrival)->setValue("docsentby", $docsentby)->setValue("docposition", $docposition)->change();
-			}else{
-				 (new Set())->useTransactionManager()->MboSetRemote($table2)->setWhere("$tableidname = '$tableid'")->setValue("docprocessnum", $docprocessnum)
-				 ->setValue("docstatus", $docstatus)
-				->setValue("docnotice", $docnotice)->setValue("docarrival", $docarrival)->setValue("docsentby", $docsentby)->setValue("docposition", $docposition)->change();
-			}
-			
-		}else{
-			
-			if($docstatus == null || $docstatus == "null"){
-				 (new Set())->useTransactionManager()->MboSetRemote($table2)->setWhere("$tableidname = '$tableid'")->setValue("docprocessnum2", $docprocessnum)
-				->setValue("docnotice2", $docnotice)->setValue("docarrival2", $docarrival)->setValue("docsentby2", $docsentby)->setValue("docposition2", $docposition)->change();
-			}else{
-				 (new Set())->useTransactionManager()->MboSetRemote($table2)->setWhere("$tableidname = '$tableid'")->setValue("docprocessnum2", $docprocessnum)->setValue("docstatus2", $docstatus)
-				->setValue("docnotice2", $docnotice)->setValue("docarrival2", $docarrival)->setValue("docsentby2", $docsentby)->setValue("docposition2", $docposition)->change();
-			}
-			
-		}
-	
-	}
+
+    public static function setDocStatus($table, $tableid, $docprocessnum, $docstatus, $docnotice, $docarrival, $docsentby, $docposition)
+    {
+        // 1. Validasi parameter tabel
+        if (empty($table)) {
+            throw new InvalidArgumentException("Table name is required for setDocStatus.");
+        }
+
+        // 2. Tentukan nama kolom ID secara dinamis (contoh: workorderid, ticketid, dll.)
+        $tableIdName = $table . "id";
+        $safeTable = preg_replace('/[^a-zA-Z0-9_]/', '', $table);
+
+        // 3. Inisialisasi Set dengan Transaction Manager
+        $set = (new Set())->useTransactionManager()->MboSetRemote($safeTable);
+
+        // 4. Gunakan where() yang aman dari SQL Injection
+        $set->where("$tableIdName = ?", $tableid);
+
+        // 5. Set nilai umum yang selalu ada
+        $set->setValue("docprocessnum", $docprocessnum)
+            ->setValue("docnotice", $docnotice)
+            ->setValue("docarrival", $docarrival)
+            ->setValue("docsentby", $docsentby)
+            ->setValue("docposition", $docposition);
+
+        // 6. Tambahkan docstatus HANYA JIKA nilainya valid (tidak null atau string "null")
+        if ($docstatus !== null && $docstatus !== "null") {
+            $set->setValue("docstatus", $docstatus);
+        }
+
+        // 7. Eksekusi perubahan
+        $set->change();
+    }
 
 	public function getWFAttributes($wfname){
 		$appname = null;
@@ -1872,7 +2049,9 @@ class MaxesWorkflow {
 				$obj->tonodeline = $mxswfaction->getString("tonodeline");
 				$obj->instruction = $mxswfaction->getString("instruction");
 				$obj->action = $mxswfaction->getString("action");
+
 				$obj->isnegative = $mxswfaction->getString("isnegative");
+              
 				$obj->nodetype = $mxswfaction->getString("nodetype");
 				$obj->roletype = $mxswfaction->getString("type");
 				$obj->followuprule = $mxswfaction->getString("followuprule");
@@ -1881,6 +2060,7 @@ class MaxesWorkflow {
                 // buat jaring pengaman jika followuprule kosong, rolevalue kosong, mxsrole kosong
                 //=====================================================
                 if(empty($obj->roleid) || empty($obj->followuprule) || empty($obj->rolevalue) ){
+                  
                     $mxsrole = (new Set())->useTransactionManager()->MboSetRemote("mxswfnoderole")->where("wfname =? AND nodeline=?",$obj->wfname, $obj->fromnodeline)->getMboValue("mxsrole");
                     $mxswfroleSet = (new Set())->useTransactionManager()->MboSetRemote("mxswfrole")->where("appname=? AND mxsrole=?", $table, $mxsrole)->MboRemote("type,value,followuprule")->getMboSet()->fetch();
                     $type = $mxswfroleSet["type"];
@@ -1899,7 +2079,9 @@ class MaxesWorkflow {
                 $obj->followuprulegroup = $followuprule;
 				$obj->mboset = $table;
 
+               
 				if($obj->nodetype == "CONDITION"){
+
 					$e = new MaxesWorkflow();
 					$r = $e->ReplaceConditionOption($obj->tonodeline, $obj->wfname, $table, $tableid);
 					$obj->tonodeline = $r->tonodeline;
@@ -1934,6 +2116,7 @@ class MaxesWorkflow {
 					}
 				}else{
 					if($obj->roletype == "FIELDGROUP"){
+                
 						if (strpos($obj->rolevalue, ',') !== false) {
 							$cols = explode(",", $obj->rolevalue);
 							$fieldr = array();
@@ -1951,6 +2134,7 @@ class MaxesWorkflow {
 								
 							}
 							$im = implode(", ", $fieldr);
+
 							$obj->fieldvalue = $im;
 						}else{
 							$fv = new MaxesWorkflow();
@@ -1959,6 +2143,9 @@ class MaxesWorkflow {
 							} 
 							$fv2 = $fv->getFieldValue($table, $tableid, $obj->rolevalue);
 							$obj->fieldvalue = $fv2->fieldvalue;
+
+                                                  
+                          
 						}
 						
 					}else{
@@ -1967,30 +2154,97 @@ class MaxesWorkflow {
 				}
 				array_push($optArr, $obj);
 			}
+
 		return $optArr;
 	}
 		
-	public static function IsConditionMeet($tonl, $wfname, $table, $tableid){
-		
-		$checkCondSet =  (new Set())->useTransactionManager()->MboSetRemote("mxswfnode")->setWhere("mxswfnode.nodeline='$tonl' and mxswfnode.wfname='$wfname'")->MboRemote("whereclause")->getMboSet();		
-		$checkCond = $checkCondSet->getMbo();
-		$setWhere  = $checkCond->getString("whereclause");
+    public static function IsConditionMeet($tonl, $wfname, $table, $tableid) {
+        
+        $checkCondSet = (new Set())->useTransactionManager()
+            ->MboSetRemote("mxswfnode")
+            ->where("nodeline = ? AND wfname = ?", $tonl, $wfname)
+            ->MboRemote("whereclause, nodetype")
+            ->getMboSet();        
+        
+        $checkCond = $checkCondSet->fetch();
+        if (!$checkCond) {
+            return 0;
+        }
 
-		if(empty($setWhere)){
-			Set::throws(["msg"=>"error", "message"=> "Where Clause on Workflow [$wfname], on nodeline [$tonl] has not been set!"]);
-			exit;
-		}
-			
-		
-		if($table == "receiving"){
-			$table = "po";
-		}
-		$isCondMeetSet =  (new Set())->useTransactionManager()->MboSetRemote($table)->setWhere($table."id = ".$tableid. " and ".$setWhere)->MboRemote($table."id")->getMboSet();
-		
-		$countisCondMeet = $isCondMeetSet->counts();
-		
-		return $countisCondMeet;
-	}
+        $nodetype = strtoupper($checkCond["nodetype"] ?? '');
+
+        // ── 1. PENANGANAN JIKA NODE ADALAH 'START' ──────────────────
+        // Node START tidak punya whereclause. 
+        // Tugasnya adalah meneruskan alur ke node tujuan berikutnya!
+        if ($nodetype === "START") {
+            $nextAction = (new Set())->useTransactionManager()
+                ->MboSetRemote("mxswfaction")
+                ->where("wfname = ? AND nodeline = ?", $wfname, $tonl)
+                ->MboRemote("tonodeline")
+                ->getMboSet()
+                ->fetch();
+
+            if (!empty($nextAction['tonodeline'])) {
+                $nextTargetNodeLine = $nextAction['tonodeline'];
+
+                // Cek tipe node tujuan dari START
+                $targetNode = (new Set())->useTransactionManager()
+                    ->MboSetRemote("mxswfnode")
+                    ->where("nodeline = ? AND wfname = ?", $nextTargetNodeLine, $wfname)
+                    ->MboRemote("nodetype")
+                    ->getMboSet()
+                    ->fetch();
+
+                $targetType = strtoupper($targetNode['nodetype'] ?? '');
+
+                // Jika setelah START langsung bertemu CONDITION, evaluasi condition tersebut
+                if ($targetType === "CONDITION") {
+                    return self::IsConditionMeet($nextTargetNodeLine, $wfname, $table, $tableid);
+                }
+
+                // Jika setelah START adalah TASK, INPUT, atau STOP, selalu anggap lolos (return 1)
+                return 1;
+            }
+
+            // Jika START tidak punya sambungan panah sama sekali
+            return 0;
+        }
+
+        // ── 2. PENILAIAN WHERECLAUSE KHUSUS UNTUK CONDITION ─────────
+        $setWhere = trim($checkCond["whereclause"] ?? '');
+
+        if (empty($setWhere)) {
+            Set::throws(["msg" => "error", "message" => "Where Clause on Workflow [$wfname], on nodeline [$tonl] has not been set!"]);
+            exit;
+        }
+            
+        if ($table == "receiving") {
+            $table = "po";
+        }
+
+        $idColumn = $table . "id";
+        $safeTable = preg_replace('/[^a-zA-Z0-9_]/', '', $table);
+
+        try {
+            $querySet = (new Set())->useTransactionManager()
+                ->MboSetRemote($safeTable)
+                ->where("$idColumn = ? AND ($setWhere)", $tableid);
+
+            $isCondMeetSet = $querySet->getMboSet();
+
+            if (!$isCondMeetSet || !is_object($isCondMeetSet)) {
+                error_log("IsConditionMeet Error: Query failed for table $safeTable with condition: $setWhere");
+                return 0;
+            }
+
+            $countisCondMeet = $isCondMeetSet->counts();
+            return (int)$countisCondMeet;
+
+        } catch (Exception $e) {
+            error_log("IsConditionMeet Exception on [$wfname / $tonl]: " . $e->getMessage());
+            return 0; 
+        }
+    }
 		
 	public function getFieldValue($table, $tableid, $rolevalue){
 		
@@ -2016,296 +2270,231 @@ class MaxesWorkflow {
 		
 		return $this;
 	}
-	public function continueWorkFlow($currentnodeline, $wfname, $table, $tableid){
-		
-		
-		$mxswfObj = new MaxesWorkflow();
-		$newcurrentnodeline = $currentnodeline;
-		$mxswfactionSet = $mxswfObj->sqlWf($newcurrentnodeline, $wfname); //ActionSet
-       
-       
-		$tonodelineSet = (new Set())->useTransactionManager()->MboSetRemote("mxswfnode")->setWhere("mxswfnode.nodeline='$newcurrentnodeline' and mxswfnode.wfname='$wfname' ")
-		->setRelationship("mxswfaction", "mxswfnode.nodeline = mxswfaction.nodeline and mxswfnode.wfname = mxswfaction.wfname")
-		->MboRemote("mxswfaction.tonodeline, description")->getMboSet();
-        
-		$tonodelinembo = $tonodelineSet->getMbo();
-		$tonl = $tonodelinembo->getString("tonodeline");
-		
-       
+    public function continueWorkFlow($currentnodeline, $wfname, $table, $tableid)
+    {
+        // ── 1. AMBIL TIPE NODE DARI $currentnodeline ─────────────────
+        $nodeTypeCheck = (new Set())->useTransactionManager()
+            ->MboSetRemote("mxswfnode")
+            ->where("nodeline = ? AND wfname = ?", $currentnodeline, $wfname)
+            ->MboRemote("nodetype, description")
+            ->getMboSet()->getMbo();
 
-		$isCondition = (new Set())->useTransactionManager()->MboSetRemote("mxswfnode")->setWhere("mxswfnode.nodeline='$tonl' and wfname='$wfname'")
-		->MboRemote("nodetype")->getMboSet()->getMbo()->getString("nodetype");
-		
-		$BA = new MaxesWorkflow();
-		$BuildAction = $BA->buildActionSet($isCondition, $tonl, $wfname, $table, $tableid);
-		
-
-		$ActionSet = $BuildAction->mxswfactionSet;
-		$newnodeline = $BuildAction->newcurrentnodeline;
-
-        
-		
-		if($ActionSet == null|| $newnodeline == null){
-			$mxswfactionSet = $mxswfactionSet;
-			$newcurrentnodeline = $currentnodeline;
-		}else{
-			$mxswfactionSet = $ActionSet;
-			$newcurrentnodeline = $newnodeline;
-		}
-	
-        if($currentnodeline > $newcurrentnodeline) {
-            //Backward Flows
-            $newcurrentnodeline = $currentnodeline;
-            $mxswfactionSet = $mxswfObj->sqlWf($newcurrentnodeline, $wfname); //ActionSet
+        if (!$nodeTypeCheck) {
+            return null;
         }
+
+        $currNodeType = strtoupper($nodeTypeCheck->getString("nodetype") ?? '');
+        $currNodeDesc = $nodeTypeCheck->getString("description") ?? '';
+
+        // ── 2. JIKA NODE ADALAH 'START': LONCAT KE TARGET PERTAMA ─────
+        if ($currNodeType === 'START') {
+            $startAction = (new Set())->useTransactionManager()
+                ->MboSetRemote("mxswfaction")
+                ->where("wfname = ? AND nodeline = ?", $wfname, $currentnodeline)
+                ->MboRemote("tonodeline")
+                ->getMboSet()->getMbo();
+
+            $firstRealNode = $startAction ? $startAction->getString("tonodeline") : null;
+            if ($firstRealNode) {
+                return $this->continueWorkFlow($firstRealNode, $wfname, $table, $tableid);
+            }
+            return null;
+        }
+
+        // ── 3. JIKA NODE ADALAH 'CONDITION' ATAU 'MULTICONDITION': EVALUASI & LONCAT ──
+        if ($currNodeType === 'CONDITION' || $currNodeType === 'MULTICONDITION') {
+            $BA = new MaxesWorkflow();
+            $BuildAction = $BA->buildActionSet($currNodeType, $currentnodeline, $wfname, $table, $tableid);
+
+            $resolvedNodeline = $BuildAction->newcurrentnodeline;
+            if ($resolvedNodeline) {
+                // Lanjut ke node hasil evaluasi condition (biasanya TASK/STOP)
+                return $this->continueWorkFlow($resolvedNodeline, $wfname, $table, $tableid);
+            }
+            return null;
+        }
+
+        // ── 4. JIKA NODE ADALAH 'TASK' ATAU 'INPUT': BERHENTI & TAMPILKAN DIALOG ─────
+        // Di sini node-nya adalah tempat dokumen sedang berada (misal Node 280).
+        // JANGAN dimajukan ke node depan! Ambil tombol & role milik node ini.
+        $newcurrentnodeline = $currentnodeline;
+
+        // Ambil daftar aksi (panah keluar) dari node ini untuk tombol-tombol follow up di dialog
+        $mxswfObj       = new MaxesWorkflow();
+        $mxswfactionSet = $mxswfObj->sqlWf($newcurrentnodeline, $wfname);
+
+        // Ambil definisi Role milik node ini
+        $mxswfnodeSet = (new Set())->useTransactionManager()
+            ->MboSetRemote("mxswfnoderole")
+            ->setRelationship("mxswfrole", "mxswfnoderole.mxsrole = mxswfrole.mxsrole")
+            ->setWhere("mxswfnoderole.wfname='$wfname' and mxswfnoderole.nodeline='$newcurrentnodeline'")
+            ->MboRemote("mxswfrole.mxsrole, mxswfrole.value, mxswfrole.type, mxswfrole.followuprule")
+            ->getMboSet();
+
+        $mxswfnode     = $mxswfnodeSet->getMbo();
+        $rolevalue     = $mxswfnode ? $mxswfnode->getString("value") : '';
+        $roletype      = $mxswfnode ? $mxswfnode->getString("type") : '';
+        $followuprule  = $mxswfnode ? $mxswfnode->getString("followuprule") : 'ONE';
+        $mxsrole       = $mxswfnode ? $mxswfnode->getString("mxsrole") : '';
         
-       
-		$loginuser = Xbo::getLoginUser();
-		$mxswfnodeSet = (new Set())->useTransactionManager()->MboSetRemote("mxswfnoderole")->setRelationship("mxswfrole", "mxswfnoderole.mxsrole = mxswfrole.mxsrole ")
-		->setWhere("mxswfnoderole.wfname='$wfname' and mxswfnoderole.nodeline='$newcurrentnodeline'")->MboRemote("mxswfrole.mxsrole")
-		->MboRemote("mxswfrole.value")->MboRemote("mxswfrole.type")->MboRemote("mxswfrole.followuprule")->getMboSet();
-		//checkhere
+        // Ambil instruksi yang masuk ke node ini dari garis panah incoming
+        $insSet = (new Set())->useTransactionManager()->MboSetRemote("mxswfaction")
+            ->setWhere("wfname = '$wfname' and tonodeline = '$newcurrentnodeline'")
+            ->MboRemote("instruction")
+            ->getMboSet();
 
-        
-        
-		
-		$mxswfnode = $mxswfnodeSet->getMbo();
-		$rolevalue = $mxswfnode->getString("value");
-		$roletype = $mxswfnode->getString("type");
-		$followuprule = $mxswfnode->getString("followuprule");
-		$mxsrole = $mxswfnode->getString("mxsrole");
-		
-		
-		$prevnode =  (new Set())->useTransactionManager()->MboSetRemote("mxswfaction")->setWhere("wfname ='$wfname' and nodeline='$newcurrentnodeline'")->MboRemote("nodeline")->getMboSet()->getMbo()->getString("nodeline");
-	
-		$insarray = array();
-		$insSet =  (new Set())->useTransactionManager()->MboSetRemote("mxswfaction")->setWhere("wfname ='$wfname' and tonodeline='$prevnode'")->MboRemote("instruction")->getMboSet();
-		$countInsSet = $insSet->counts();
-		
-		
-		if($countInsSet > 0){
-			for($i=0; $i<$countInsSet; $i++){
-				$ins = $insSet->getMbo();
-				$inst = $ins->getString("instruction");
-				$instruction = "<br>$inst<br>";
-				array_push($insarray, $instruction);
-			}
-			$instruction = implode(" ", $insarray);	
-		}else{
-			
-			$description =  (new Set())->useTransactionManager()->MboSetRemote("mxswfnode")->setWhere("wfname ='$wfname' and nodeline='$newcurrentnodeline'")->MboRemote("description")->getMboSet()->getMbo()->getString("description");
-			$instruction = "$description";
-			$instruction = "<br>$instruction<br>";
-		}
+        $insarray = [];
+        while ($ins = $insSet->fetch()) {
+            $inst = trim($ins['instruction'] ?? '');
+            if (!empty($inst)) {
+                $insarray[] = $inst;
+            }
+        }
 
-       
+        if (!empty($insarray)) {
+            $instruction = "<br>" . implode("<br>", array_unique($insarray)) . "<br>";
+        } else {
+            $instruction = "<br>" . ($currNodeDesc ?: "Review Document") . "<br>";
+        }
 
-		if($roletype == "FIELDNAME"){
-			$fv = new MaxesWorkflow();
-			$fv2 = $fv->getFieldValue($table, $tableid, $rolevalue);
-			$fieldname = $fv2->fieldname;
-			$fieldvalue = $fv2->fieldvalue;
-			// check username for the person 
-			$fieldvalue = MaxesWorkflow::CheckUsernamePerson($fieldvalue);
+        // ── 5. VALIDASI USER ELIGIBILITY (HAK AKSES PENUGASAN) ─────────
+        $loginuser = Xbo::getLoginUser();
 
-			//check username 
-			if($fieldvalue == $loginuser){
-				$WF = new MaxesWorkflow();
-				$WFProp = $WF->getWFProperties($mxswfactionSet, $newcurrentnodeline, $followuprule, $table, $tableid);
-				return $WFProp;
-			}else{
-				$noassignment = new stdClass();
-				$noassignment->msg = "noassignment";
-				$noassignment->rolevalue = $rolevalue;
-                $noassignment->rolename = $fieldvalue;
-				$noassignment->instruction = $instruction;
-				return $noassignment;
-			}
-		}else{
-			
-			if($roletype == "PERSON"){
-				
-				if($rolevalue == $loginuser){
+        // A. FIELDNAME (User spesifik dari field record)
+        if ($roletype === "FIELDNAME") {
+            $fv2        = $this->getFieldValue($table, $tableid, $rolevalue);
+            $fieldvalue = self::CheckUsernamePerson($fv2->fieldvalue);
+
+            if ($fieldvalue === $loginuser) {
+                return $this->getWFProperties($mxswfactionSet, $newcurrentnodeline, $followuprule, $table, $tableid);
+            } else {
+                $noassignment = new stdClass();
+                $noassignment->msg         = "noassignment";
+                $noassignment->rolevalue   = $rolevalue;
+                $noassignment->rolename    = $fieldvalue;
+                $noassignment->instruction = $instruction;
+                return $noassignment;
+            }
+        }
+
+        // B. PERSON (User statis tertentu)
+        if ($roletype === "PERSON") {
+            $resolvedPerson = self::CheckUsernamePerson($rolevalue);
+            if ($resolvedPerson === $loginuser) {
+                return $this->getWFProperties($mxswfactionSet, $newcurrentnodeline, $followuprule, $table, $tableid);
+            } else {
+                $noassignment = new stdClass();
+                $noassignment->msg         = "noassignment";
+                $noassignment->rolevalue   = $rolevalue;
+                $noassignment->instruction = $instruction;
+                return $noassignment;
+            }
+        }
+
+        // C. PERSONGROUP ATAU FIELDGROUP (Konsensus / Grup Tim)
+        if ($roletype === "PERSONGROUP" || $roletype === "FIELDGROUP") {
+
+            // Pastikan trackingline terisi jika ini akses pertama grup
+            $mxswftrackinglineSet = (new Set())->useTransactionManager()->MboSetRemote("mxswftrackingline")
+                ->where("wfname=? AND appname=? AND appkey=? AND currentnodeline=? AND mxsrole=?", $wfname, $table, $tableid, $newcurrentnodeline, $mxsrole)
+                ->getMboSet();
+            
+            if ($mxswftrackinglineSet->isEmpty()) {
+                
+                if ($roletype === "PERSONGROUP") {
+                    $teamSet = (new Set())->useTransactionManager()
+                        ->MboSetRemote("empteam")
+                        ->setRelationship("mxsusers", "empteam.personid = mxsusers.personid")
+                        ->setRelationship("teams",    "teams.teamnum = empteam.teamnum")
+                        ->setWhere("teams.teamnum='$rolevalue'")
+                        ->MboRemote("mxsusers.userid, teams.teamnum")
+                        ->getMboSet();
+
+                    while ($member = $teamSet->fetch()) {
+                        (new Set())->useTransactionManager()->MboSetRemote("mxswftrackingline")
+                            ->setValue("mxsrole",         $mxsrole)
+                            ->setValue("userid",          $member['userid'])
+                            ->setValue("teamnum",         $member['teamnum'])
+                            ->setValue("wfname",          $wfname)
+                            ->setValue("appname",         $table)
+                            ->setValue("appkey",          $tableid)
+                            ->setValue("currentnodeline", $newcurrentnodeline)
+                            ->setValue("didaction",       "N")
+                            ->add();
+                    }
+                } elseif ($roletype == "FIELDGROUP") {
                    
-					$WF = new MaxesWorkflow();
-					$WFProp = $WF->getWFProperties($mxswfactionSet, $newcurrentnodeline, $followuprule, $table, $tableid);
-					
-					return $WFProp;
-				}else{
-					$noassignment = new stdClass();
-					$noassignment->msg = "noassignment";
-					$noassignment->rolevalue = $rolevalue;
-					$noassignment->instruction = $instruction;
-					return $noassignment;
-				}
-			}else{
-			
-				if($roletype == "PERSONGROUP" || $roletype == "FIELDGROUP"){
-                   
-					// ── PATCH: Populate trackingline jika belum ada (first access) ──
-                    // DELETE EXISTING RECORDS, guard rails jika user merubah value dari PERSONGROUP/FIELDGROUP.
-                    // CARI RECORD user yang belum menjalankan task assignment (didaction='N')
+                    $table2       = ($table === "receiving") ? "po" : $table;
+                    $tableidname2 = $table2 . "id";
+                    $cols         = array_map("trim", explode(",", $rolevalue));
 
-                    //(new Set())->useTransactionManager()->MboSetRemote("mxswftrackingline")
-                    //->where("wfname=? AND appname=? AND appkey=? AND currentnodeline=? AND mxsrole=? and didaction!='N'", $wfname, $table, $tableid, $newcurrentnodeline, $mxsrole)->delete();
+                    $fgSet = (new Set())->useTransactionManager()->MboSetRemote($table2)->where("$tableidname2 = ?", $tableid);
+                    foreach ($cols as $col) {
+                        $colKey = (strpos($col, ".") !== false) ? trim(explode(".", $col)[1]) : trim($col);
+                        $fgSet  = $fgSet->MboRemote($colKey);
+                    }
 
-                    $mxswftrackinglineSet = (new Set())->useTransactionManager()->MboSetRemote("mxswftrackingline")
-                    ->where("wfname=? AND appname=? AND appkey=? AND currentnodeline=? AND mxsrole=? ", $wfname, $table, $tableid, $newcurrentnodeline, $mxsrole)->getMboSet();
+                    $fgRowObj = $fgSet->getMboSet()->getMbo();
+                    $userim   = implode(", ", $cols);
 
-                  
-                    if ($mxswftrackinglineSet->isEmpty()) {
-                        // First access — populate trackingline untuk semua member
-                        if ($roletype == "PERSONGROUP") 
-                        {
-                           
+                    if ($fgRowObj && !empty($fgRowObj->data)) {
+                        foreach ($cols as $col) {
+                            $colKey      = (strpos($col, ".") !== false) ? trim(explode(".", $col)[1]) : trim($col);
+                            $columnValue = $fgRowObj->getString($colKey);
+                            if (empty($columnValue)) continue;
+
                             $teamSet = (new Set())->useTransactionManager()
-                            ->MboSetRemote("empteam")
-                            ->setRelationship("mxsusers", "empteam.personid = mxsusers.personid")
-                            ->setRelationship("teams",    "teams.teamnum = empteam.teamnum")
-                            ->setWhere("teams.teamnum='$rolevalue'")
-                            ->MboRemote("mxsusers.userid")
-                            ->MboRemote("teams.teamnum")
-                            ->getMboSet();
-                            
-                            $cnt = $teamSet->counts();
-                            for ($i = 0; $i < $cnt; $i++) {
-                                $member  = $teamSet->getMbo();
-                                $userid  = $member->getString("userid");
-                                $teamnum = $member->getString("teamnum");
-                                (new Set())->useTransactionManager()
-                                    ->MboSetRemote("mxswftrackingline")
-                                    ->setValue("mxsrole",  $mxsrole)
-                                    ->setValue("userid",   $userid)
-                                    ->setValue("teamnum",  $teamnum)
-                                    ->setValue("wfname",   $wfname)
-                                    ->setValue("appname",  $table)
-                                    ->setValue("appkey",   $tableid)
+                                ->MboSetRemote("empteam")
+                                ->setRelationship("mxsusers", "empteam.personid = mxsusers.personid")
+                                ->setRelationship("teams",    "teams.teamnum = empteam.teamnum")
+                                ->setWhere("teams.teamnum='$columnValue'")
+                                ->MboRemote("mxsusers.userid, teams.teamnum")
+                                ->getMboSet();
+
+                            while ($teamMember = $teamSet->fetch()) {
+                                $memberUserId = $teamMember['userid'] ?? '';
+                                if (empty($memberUserId)) continue;
+
+                                (new Set())->useTransactionManager()->MboSetRemote("mxswftrackingline")
+                                    ->setValue("mxsrole",         $mxsrole)
+                                    ->setValue("userid",          $memberUserId)
+                                    ->setValue("teamnum",         $userim)
+                                    ->setValue("wfname",          $wfname)
+                                    ->setValue("appname",         $table)
+                                    ->setValue("appkey",          $tableid)
                                     ->setValue("currentnodeline", $newcurrentnodeline)
-                                    ->setValue("didaction",  "N")
+                                    ->setValue("didaction",       "N")
                                     ->add();
                             }
-                        } elseif ($roletype == "FIELDGROUP") {
-                         
-                           // Query nilai dari field(s) di tabel record
-                            $table2 = ($table == "receiving") ? "po" : $table;
-                            $tableidname2 = $table2 . "id";
-                            $cols = array_map("trim", explode(",", $rolevalue));
-
-                            $fgSet = (new Set())->useTransactionManager()
-                                                ->MboSetRemote($table2)
-                                                ->where("$tableidname2 = ?", $tableid); 
-
-                            foreach ($cols as $col) {
-                                $colKey = (strpos($col, ".") !== false)
-                                    ? trim(explode(".", $col)[1]) : trim($col);
-                                $fgSet = $fgSet->MboRemote($colKey);
-                            }
-
-                            // Eksekusi kueri dan ambil Mbo-nya
-                            $fgRowObj = $fgSet->getMboSet()->getMbo(); 
-                            $userim  = implode(", ", array_map("trim", $cols));
-
-                            // Pastikan data barisnya benar-benar ada sebelum diproses
-                            if ($fgRowObj && !empty($fgRowObj->data)) {
-                                
-                                foreach ($cols as $col) {
-                                    $colKey = (strpos($col, ".") !== false) ? trim(explode(".", $col)[1]) : trim($col);
-                                    
-                                    // Perbaikan typo dari $fgRow menjadi $fgRowObj
-                                    $columnValue = $fgRowObj->getString($colKey);
-                                    
-                                    // Jika columnValue kosong, lewati iterasi ini
-                                    if (empty($columnValue)) continue;
-                                    
-                                    //Ambil employees dari PERSON GROUP yang didefine user di field group.
-                                    $teamSet = (new Set())->useTransactionManager()
-                                    ->MboSetRemote("empteam")
-                                    ->setRelationship("mxsusers", "empteam.personid = mxsusers.personid")
-                                    ->setRelationship("teams",    "teams.teamnum = empteam.teamnum")
-                                    ->setWhere("teams.teamnum='$columnValue'")
-                                    ->MboRemote("mxsusers.userid")
-                                    ->MboRemote("teams.teamnum")
-                                    ->getMboSet();
-                                    
-                                    $team = $teamSet->getMbo();
-                                    $userid = $teamSet->getString("userid");
-                                   
-                                    if (empty($userid)) continue;
-                                    
-                                    (new Set())->useTransactionManager()
-                                        ->MboSetRemote("mxswftrackingline")
-                                        ->setValue("mxsrole",        $mxsrole)
-                                        ->setValue("userid",          $userid)
-                                        ->setValue("teamnum",         $userim)
-                                        ->setValue("wfname",          $wfname)
-                                        ->setValue("appname",         $table)
-                                        ->setValue("appkey",          $tableid)
-                                        ->setValue("currentnodeline", $newcurrentnodeline)
-                                        ->setValue("didaction",       "N")
-                                        ->add();
-                                }
-                            } else {
-                               
-                                error_log("Workflow Tracking Error: Record ID '$tableid' is not found on table '$table2'.");
-                            }
-                                                    
-                        } 
-                    }
-                    
-                   
-                    // Lanjut: cek apakah loginuser eligible (ada di trackingline)
-  	
-					if($roletype == "FIELDGROUP"){
-						$mxswftrackinglineSet =  (new Set())->useTransactionManager()->MboSetRemote("mxswftrackingline")
-						->setWhere("mxsrole='$mxsrole' and userid='$loginuser' and wfname='$wfname' and currentnodeline='$newcurrentnodeline' and appname='$table' and appkey='$tableid'")
-						->MboRemote("mxswftrackingline.userid")->getMboSet();
-                      
-                        //Check if mxswftrackinglineSet empty
-                        if($mxswftrackinglineSet->isEmpty()){
-                            //berarti kemungkinan NO USER FOUND. Check userid di mxsusers
-
-                            $mxswftrackinglineSet2 =  (new Set())->useTransactionManager()->MboSetRemote("mxswftrackingline")
-						    ->setWhere("mxsrole='$mxsrole' and wfname='$wfname' and currentnodeline='$newcurrentnodeline' and appname='$table' and appkey='$tableid'")
-						    ->MboRemote("mxswftrackingline.userid")->getMboSet();
-                            $mxswftrackingline2 = $mxswftrackinglineSet2->getMbo();
-                            $eligible_userid = $mxswftrackingline2->getString("userid");
-                            $noassignment = new stdClass();
-                            $noassignment->msg = "noassignment"; // No Assignment untuk user yang login bukan eligible
-                            $noassignment->rolevalue = $eligible_userid;
-                            $noassignment->instruction = $instruction;
-                            return $noassignment;
                         }
-					}else{
-                       
-						$mxswftrackinglineSet =  (new Set())->useTransactionManager()->MboSetRemote("mxswftrackingline")
-						->setWhere("mxsrole='$mxsrole' and userid='$loginuser' and teamnum='$rolevalue' and wfname='$wfname' and currentnodeline='$newcurrentnodeline' and appname='$table' and appkey='$tableid'")
-						->MboRemote("mxswftrackingline.userid")->getMboSet();
+                    }
+                }
+            }else{
+               // flow program masuk sini...
+            }
 
-					}
-                  
-					$mxswftrackingline = $mxswftrackinglineSet->getMbo();
-					$roleuserid = $mxswftrackingline->getString("userid");
-					
-                   
-					if($roleuserid == $loginuser){
-                      
-						$WF = new MaxesWorkflow();
-						$WFProp = $WF->getWFProperties($mxswfactionSet, $newcurrentnodeline, $followuprule, $table, $tableid);
-                        //sinibang
-						return $WFProp;
-					}else{
-						$noassignment = new stdClass();
-						$noassignment->msg = "noassignment";
-						$noassignment->rolevalue = $rolevalue;
-						$noassignment->instruction = $instruction;
-						return $noassignment;
-					}
-				}else{
-					//not defined yet
-				}
-			}
-		}
-	}
+            // Cek apakah loginuser terdaftar di trackingline untuk task ini
+            $userCheckSet = (new Set())->useTransactionManager()->MboSetRemote("mxswftrackingline")
+                ->where("mxsrole=? AND userid=? AND wfname=? AND currentnodeline=? AND appname=? AND appkey=?",
+                    $mxsrole, $loginuser, $wfname, $newcurrentnodeline, $table, $tableid)
+                ->MboRemote("userid")
+                ->getMboSet();
+
+            if ($userCheckSet->counts() > 0) {
+                // User berhak! Tampilkan dialog tugas untuk node ini
+                return $this->getWFProperties($mxswfactionSet, $newcurrentnodeline, $followuprule, $table, $tableid);
+            } else {
+                // User bukan anggota grup penanggung jawab tugas ini
+                $noassignment = new stdClass();
+                $noassignment->msg         = "noassignment";
+                $noassignment->rolevalue   = $rolevalue;
+                $noassignment->instruction = $instruction;
+                return $noassignment;
+            }
+        }
+
+        return null;
+    }
 	public function sqlWf($currentnodeline, $wfname, $isnegative=null){
 		
 		$mxswfactionSet =  (new Set())->useTransactionManager()->MboSetRemote("mxswfaction")->order("mxswfaction.instruction ")
@@ -2324,11 +2513,18 @@ class MaxesWorkflow {
 	public static function CheckAllMembersToFollow($wfname, $table, $tableid){
 		
 		$flag = 1;
-		$checkhasfollowSet =  (new Set())->useTransactionManager()->MboSetRemote("mxswftrackingline")->setWhere("wfname='$wfname' and appname='$table' and appkey='$tableid'")->MboRemote("didaction")->getMboSet();
+
+        $maxCurrSet = (new Set())->useTransactionManager()->MboSetRemote("mxswftrackingline")->setWhere("wfname='$wfname' and appname='$table' and appkey='$tableid'")
+        ->MboRemote("max(currentnodeline) as max_currnodeline")->getMboSet();
+        $max_currnodeline = $maxCurrSet->getMbo()->getString("max_currnodeline");
+       
+
+		$checkhasfollowSet =  (new Set())->useTransactionManager()->MboSetRemote("mxswftrackingline")->setWhere("wfname='$wfname' and appname='$table' and appkey='$tableid' and currentnodeline='$max_currnodeline'")->MboRemote("didaction")->getMboSet();
 		$countrec = $checkhasfollowSet->counts();
 		for($i=0; $i<$countrec; $i++){
 			$checkhasfollow = $checkhasfollowSet->getMbo();
 			$hasdidaction = $checkhasfollow->getString("didaction");
+        
 			if($hasdidaction == "Y") {
 				$flag = $flag*1; // SUDAH FOLLOW UP
 			}else{

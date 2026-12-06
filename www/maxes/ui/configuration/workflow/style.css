@@ -479,3 +479,34 @@
 .connection-label, .jtk-connector path {
     cursor: pointer !important;
 }
+
+
+.wf-fullscreen-mode {
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
+    width: 100vw !important;
+    height: 100vh !important;
+    z-index: 20 !important; 
+    background: #ffffff !important;
+    padding: 10px !important;
+    margin: 0 !important;
+    box-sizing: border-box !important;
+    display: flex !important;
+    flex-direction: column !important;
+}
+
+/* Container canvas mengisi sisa tinggi layar penuh */
+.wf-fullscreen-mode #wf-canvas-container {
+    flex: 1 1 auto !important;
+    height: auto !important;
+    border-radius: 0 0 4px 4px !important;
+}
+
+/* Canvas menyesuaikan tinggi wadah fullscreen */
+.wf-fullscreen-mode #workflow-canvas {
+    width: 100% !important;
+    height: 100% !important;
+    margin: 0 !important;
+}
+

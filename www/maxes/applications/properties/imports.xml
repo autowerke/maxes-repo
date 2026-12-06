@@ -58,7 +58,7 @@
 		<url type="script">js/drawers.js</url>
 	</path>
 	<path id="eat">
-		<url type="script">js/eat.min.js</url>
+		<url type="script">js-src/eat.js</url>
 	</path>
 	<path id="eat">
 		<url type="script">js/orion.min.js</url>
