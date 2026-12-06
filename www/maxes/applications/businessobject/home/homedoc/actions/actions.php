@@ -44,10 +44,8 @@ class Dashboard{
         try {
             $payload = Super::getParam("getOwnerTeamStackedDistribution");
             $year = $payload["year"] ?? date('Y');
-            // Tangkap target tabel dari klik KPI Card (default ke 'procedures' jika kosong)
             $targetTable = trim($payload["target_table"] ?? 'procedures');
 
-            // Validasi nama tabel untuk keamanan (mencegah SQL Injection)
             $allowedTables = ['procedures', 'workinstr', 'docform'];
             if (!in_array($targetTable, $allowedTables)) {
                 $targetTable = 'procedures';
@@ -56,7 +54,7 @@ class Dashboard{
             $set = new Set();
             $teamStatusMap = []; 
 
-            // Query dinamis berdasarkan tabel yang diklik di KPI Card
+            // 1. Query data dokumen untuk menghitung distribusi status per ownerteam
             $rs = (new Set())->useTransactionManager()
                 ->MboSetRemote($targetTable)
                 ->where("YEAR(enterdate) = ?", $year)
@@ -93,38 +91,31 @@ class Dashboard{
             });
             
             $teamStatusMap = array_slice($teamStatusMap, 0, 8, true);
-
             $teams = array_keys($teamStatusMap);
             
-            // --- TAMBAHAN: Ambil Deskripsi Tim dari tabel teamdecree ---
+            // 2. Ambil deskripsi tim dari tabel 'teams' berdasarkan teamnum = 'kodeteam'
             $teamDescriptions = [];
             if (!empty($teams)) {
-                // Filter out 'UNASSIGNED' untuk query lookup
                 $validTeams = array_filter($teams, function($t) { return $t !== 'UNASSIGNED'; });
                 
                 if (!empty($validTeams)) {
-                    $decreeSet = (new Set())->useTransactionManager()
-                        ->MboSetRemote("teamdecree")
-                        ->whereIn("teamdecreenum", $validTeams)
-                        ->MboRemote("teamdecreenum, decreetitle, description")
+                    $teamSet = (new Set())->useTransactionManager()
+                        ->MboSetRemote("teams")
+                        ->whereIn("teamnum", $validTeams)
+                        ->MboRemote("teamnum, description")
                         ->getMboSet()
                         ->fetchData();
 
-                    foreach ($decreeSet as $dec) {
-                        $tNum = trim($dec['teamdecreenum']);
-                        // Prioritaskan decreetitle, jika kosong ambil description, jika kosong fallback ke kode tim
-                        $title = trim($dec['decreetitle'] ?? '');
-                        if (empty($title)) {
-                            $title = trim($dec['description'] ?? '');
-                        }
-                        if (!empty($title)) {
-                            $teamDescriptions[$tNum] = $title;
+                    foreach ($teamSet as $tRow) {
+                        $tNum = trim($tRow['teamnum'] ?? '');
+                        $tDesc = trim($tRow['description'] ?? '');
+                        if (!empty($tNum) && !empty($tDesc)) {
+                            $teamDescriptions[$tNum] = $tDesc;
                         }
                     }
                 }
             }
 
-            // Pastikan setiap tim punya mapping deskripsi (jika tidak ada di teamdecree, gunakan kodenya sendiri atau 'Unassigned Team')
             $formattedDescriptions = [];
             $activeCounts = [];
             $inactiveCounts = [];
@@ -135,10 +126,10 @@ class Dashboard{
                 $inactiveCounts[] = $teamStatusMap[$t]['inactive'];
                 $inProgressCounts[] = $teamStatusMap[$t]['in_progress'];
                 
-                // Set deskripsi: jika ada di database gunakan itu, jika UNASSIGNED beri keterangan
                 if ($t === 'UNASSIGNED') {
                     $formattedDescriptions[$t] = 'Unassigned Team Resources';
                 } else {
+                    // Ambil dari tabel teams.description, fallback ke 'Team [Kode]' jika kosong
                     $formattedDescriptions[$t] = $teamDescriptions[$t] ?? ('Team ' . $t);
                 }
             }
@@ -147,7 +138,7 @@ class Dashboard{
                 "year" => $year,
                 "target_table" => $targetTable,
                 "teams" => $teams,
-                "descriptions" => $formattedDescriptions, // <-- Dikirim ke frontend
+                "descriptions" => $formattedDescriptions,
                 "series" => [
                     "active" => $activeCounts,
                     "inactive" => $inactiveCounts,
