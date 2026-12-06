@@ -1,7 +1,3 @@
-/* ==========================================================================
-   FOUNDRY LIGHT THEME - MAXES EAM
-   ========================================================================== */
-
 :root {
   --foundry-bg: #f4f5f7;
   --foundry-card-bg: #fff;
@@ -72,7 +68,15 @@ body.foundry-light-theme {
   border-radius: 4px;
   box-shadow: var(--foundry-shadow);
   transition: box-shadow .2s ease;
+  overflow: visible !important;
 }
+
+.card-header .dropdown-menu,
+.foundry-card-header .dropdown-menu {
+  position: absolute !important;
+}
+
+
 .foundry-card:hover {
   box-shadow: var(--foundry-shadow-hover);
 }
@@ -83,6 +87,8 @@ body.foundry-light-theme {
   border-radius: 4px 4px 0 0 !important;
   font-size: 10pt;
   padding-block: 6px !important;
+   position: relative;
+  z-index: 1;
 }
 
 /* ---------- KPI cards ---------- */

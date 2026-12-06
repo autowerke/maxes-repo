@@ -1,0 +1,78 @@
+<style>
+    /* Styling khusus untuk kontainer file tree */
+    .filetree-search-wrapper {
+        position: relative;
+        margin-bottom: 12px;
+    }
+    .filetree-search-wrapper .fa-search {
+        position: absolute;
+        left: 12px;
+        top: 50%;
+        transform: translateY(-50%);
+        color: #94a3b8;
+        font-size: 13px;
+    }
+    #fileTreeSearchInput {
+        width: 100%;
+        padding: 8px 12px 8px 36px;
+        font-size: 12px;
+        border: 1px solid #cbd5e1;
+        border-radius: 6px;
+        outline: none;
+        transition: all 0.2s ease;
+        background: #f8fafc;
+    }
+    #fileTreeSearchInput:focus {
+        border-color: #0065ff;
+        background: #ffffff;
+        box-shadow: 0 0 0 3px rgba(0, 101, 255, 0.1);
+    }
+    
+    /* Kontainer pohon dokumen */
+    #documentFileTreeContainer {
+        max-height: 450px;
+        overflow-y: auto;
+        border: 1px solid #e2e8f0;
+        border-radius: 6px;
+        padding: 12px;
+        background: #ffffff;
+    }
+
+    /* Penyesuaian tema jsTree agar senada dengan UI Foundry */
+    .jstree-default .jstree-clicked {
+        background: #ebf0fc !important;
+        border-radius: 4px;
+        box-shadow: none !important;
+    }
+    .jstree-default .jst-hovered {
+        background: #f1f5f9 !important;
+        border-radius: 4px;
+    }
+
+	.jstree-default .jstree-anchor.file-attachment-node {
+        color: #0284c7 !important;
+        font-weight: 500;
+    }
+    .file-size-badge {
+        font-size: 9px;
+        background: #f1f5f9;
+        color: #64748b;
+        padding: 1px 5px;
+        border-radius: 4px;
+        margin-left: 6px;
+        border: 1px solid #e2e8f0;
+		
+</style>
+
+<div class="documents-filetree-module">
+    <!-- Header: Search bar untuk menyaring dokumen berdasarkan identifier, deskripsi, docnum, atau ownerteam -->
+    <div class="filetree-search-wrapper">
+        <i class="fas fa-search"></i>
+        <input type="text" id="fileTreeSearchInput" placeholder="Search by Doc Number, Identifier, Description, or Team....">
+    </div>
+
+    <!-- Container utama tempat plugin jsTree akan dirender -->
+    <div id="documentFileTreeContainer">
+        <!-- Tree item akan dimuat secara dinamis via JS di sini -->
+    </div>
+</div>

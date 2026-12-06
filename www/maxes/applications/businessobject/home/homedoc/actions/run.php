@@ -6,7 +6,8 @@ class Action  {
 	
 	public static function Run(){
         
-         if(Super::hasParam("getOwnerTeamStackedDistribution")) Dashboard::getOwnerTeamStackedDistribution();
+        if(Super::hasParam("getDocumentAttachments")) Dashboard::getDocumentAttachments();
+        if(Super::hasParam("getOwnerTeamStackedDistribution")) Dashboard::getOwnerTeamStackedDistribution();
         if(Super::hasParam("getKpiSummaryByYear")) Dashboard::getKpiSummaryByYear();
         if(Super::hasParam("getManualDropdownListByYear")) Dashboard::getManualDropdownListByYear();
         if(Super::hasParam("getFilteredDocumentTableData")) Dashboard::getFilteredDocumentTableData();
