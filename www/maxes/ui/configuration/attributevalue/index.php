@@ -123,6 +123,22 @@
 												</tr>
 											</table>
 										</div>
+										<div class="col-md-4">
+											<table class="tbldata">
+												<tr>
+													<td>Read Only
+													</td>
+													<td><input type="checkbox" data-attribute="readonly" >
+													</td>
+												</tr>
+												<tr>
+													<td>WF Status (Comma Separator)
+													</td>
+													<td><input type="text" data-attribute="wfstatus" placeholder="MGR-APPR, SUPV-APPR, DPTY-APPR,..." >
+													</td>
+												</tr>
+											</table>
+										</div>
 									</div>
 								</div>
 								<div id="maxes02_1_3" class="maxes03">

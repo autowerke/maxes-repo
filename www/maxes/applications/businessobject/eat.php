@@ -5511,13 +5511,42 @@ class XboSet {
 
 	
 	public static function attKey(){
-		$attkey = $_POST['attkey'];
-		$table = $_POST['set'];
+		$attkey = $_POST['attkey'] ?? null;
+		$table = $_POST['set'] ?? null;
 		
-		$set = new Set();
-		$fileInfoSet = (new Set())->useTransactionManager()->MboSetRemote("fileinfo")->setWhere("ownerid='$attkey' and ownertable='$table'")->getMboSet();
+		if (empty($attkey) || empty($table)) {
+			Set::throws(["error" => "Parameter attkey or set is required."]);
+			return;
+		}
+
+		$fileInfoSet = (new Set())->useTransactionManager()
+			->MboSetRemote("fileinfo")
+			->where("ownerid = ? AND ownertable = ?", $attkey, $table)
+			->getMboSet();
 		$fcount = $fileInfoSet->counts();
-		Set::throws(["fcount" =>$fcount]);
+
+		$attrSet = (new Set())->useTransactionManager()
+			->MboSetRemote("mxsattrvalue")
+			->where("app = ? and type =?", $table, "status")
+			->getMboSet();
+
+		
+		$statusSet = [];
+		while ($attr = $attrSet->fetch()) {
+
+			$statusSet[] = [
+				"rootvalue"=> $attr["rootvalue"],
+				"value"=> $attr["value"],
+				"remarks"=> $attr["remarks"],
+				"readonly" => $attr["readonly"],
+				"wfstatus" => $attr["wfstatus"]
+			];
+		}
+		
+		Set::throws([
+			"fcount" => $fcount, 
+			"statusSet" => $statusSet
+		]);
 	}
 	public static function deleteFileUpload()
 	{
