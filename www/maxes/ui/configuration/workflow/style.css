@@ -517,3 +517,18 @@
     margin: 0 !important;
 }
 
+/* Efek Node yang COCOK dengan pencarian */
+.workflow-node.node-search-match {
+    border-color: #f39c12 !important;
+    box-shadow: 0 0 16px rgba(243, 156, 18, 0.9), inset 0 0 6px rgba(243, 156, 18, 0.4) !important;
+    transform: scale(1.05) !important;
+    z-index: 100 !important;
+    transition: all 0.2s ease-in-out;
+}
+
+/* Efek Node yang TIDAK COCOK (diredupkan) */
+.workflow-node.node-search-dimmed {
+    opacity: 0.25 !important;
+    filter: grayscale(60%) !important;
+    transition: all 0.2s ease-in-out;
+}

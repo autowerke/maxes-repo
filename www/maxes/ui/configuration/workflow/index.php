@@ -94,6 +94,13 @@
 									<button id="btn_wf_layout"      class="wf-btn" title="Auto-layout nodes">&#9633; Re-Layout</button>
 									<div class="wf-toolbar-sep"></div>
 									<button id="btn_wf_fullscreen"  class="wf-btn" title="Toggle Full Screen Canvas">&#x26F6; Full Screen</button>
+									<div class="wf-toolbar-sep"></div>
+									<div class="wf-search-wrapper" style="position: relative; display: inline-flex; align-items: center;">
+										<input type="text" id="wf_search_node" placeholder="🔍 Search node / description..." 
+											style="padding: 3px 22px 3px 8px; font-size: 11px; border: 1px solid #ccc; border-radius: 3px; width: 170px; outline: none;">
+										<span id="btn_clear_search" style="position: absolute; right: 6px; cursor: pointer; color: #999; font-size: 11px; display: none;">✕</span>
+									</div>
+
 									<span id="wf-dirty-badge">● Unsaved</span>
 									<span class="wf-toolbar-label">
 									Drag a node from the palette. Click a node to edit it. Click and drag to move it.
