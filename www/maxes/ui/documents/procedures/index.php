@@ -106,7 +106,7 @@
 									<div class="col-md-4">
 										<table class="tbldata">
 											<tr>
-												<td>Sub Bidang</td>
+												<td>Bidang</td>
 												<td>
 													<input type="text" data-attribute="doctype" data-lookup="doctype">
 												</td>
