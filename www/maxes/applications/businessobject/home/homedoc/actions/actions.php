@@ -753,11 +753,9 @@ class Dashboard{
             $links = [];
             $nodeRegistry = [];
 
-            // Base path server untuk attachments
             $fsname = ContextPath::getFullHostName(); 
             $origPath = $fsname . "/attachments/";
 
-            // Helper function untuk mengambil data fileinfo berdasarkan recordid & ownertable
             $getAttachments = function($recordId, $ownerTable) use ($origPath) {
                 $attachments = [];
                 if (empty($recordId) || empty($ownerTable)) return $attachments;
@@ -765,7 +763,7 @@ class Dashboard{
                 $fileSet = (new Set())->useTransactionManager()
                     ->MboSetRemote("fileinfo")
                     ->where("ownerid = ? AND ownertable = ?", $recordId, $ownerTable)
-                    ->MboRemote("filename, description, uploaddate, type, filesize, sentby, receivedby")
+                    ->MboRemote("filename, description, uploaddate, type, filesize")
                     ->getMboSet();
 
                 while ($fileinfo = $fileSet->fetch()) {
@@ -784,13 +782,11 @@ class Dashboard{
                 return $attachments;
             };
 
-            // Helper addNode dengan penyematan tambahan attachments
-            $addNode = function($name, $category, $size, $value, $targetTable, $recordId, $ownerTable, $description = '') use (&$nodes, &$nodeRegistry, $getAttachments) {
+            // --- PERBAIKAN 1: Tambahkan parameter $ownerTeam di closure addNode ---
+            $addNode = function($name, $category, $size, $value, $targetTable, $recordId, $ownerTable, $description = '', $ownerTeam = '') use (&$nodes, &$nodeRegistry, $getAttachments) {
                 $name = trim($name);
                 if (!empty($name) && !isset($nodeRegistry[$name])) {
                     $nodeRegistry[$name] = true;
-                    
-                    // Ambil daftar file lampiran untuk node ini
                     $files = $getAttachments($recordId, $ownerTable);
 
                     $nodes[] = [
@@ -801,13 +797,13 @@ class Dashboard{
                         "target_table" => $targetTable,
                         "recordid"     => (int)$recordId,
                         "ownertable"   => $ownerTable,
+                        "ownerteam"    => trim($ownerTeam), // <-- Sekarang masuk dengan benar
                         "description"  => trim($description),
-                        "attachments"  => $files // <-- Disematkan langsung di metadata node KG!
+                        "attachments"  => $files
                     ];
                 }
             };
 
-            // 1. Tentukan Manual yang akan digunakan
             if ($selectedManual === 'DEFAULT' || empty($selectedManual)) {
                 $activeManual = (new Set())->useTransactionManager()
                     ->MboSetRemote("integmanual")
@@ -834,7 +830,6 @@ class Dashboard{
                 return;
             }
 
-            // 2. Ambil Data Manual Utama
             $manualData = (new Set())->useTransactionManager()
                 ->MboSetRemote("integmanual")
                 ->where("integmanualnum = ?", $selectedManual)
@@ -850,9 +845,8 @@ class Dashboard{
             $mNum = trim($manualData['integmanualnum']);
             $mId  = (int)($manualData['integmanualid'] ?? 0);
             $mDesc = $manualData['manualtitle'] . (!empty($manualData['description']) ? ' - ' . $manualData['description'] : '');
-            $addNode($mNum, 0, 55, "Manual: " . $manualData['manualtitle'] . " (" . $manualData['status'] . ")", "integmanual", $mId, "integmanual", $mDesc);
+            $addNode($mNum, 0, 55, "Manual: " . $manualData['manualtitle'] . " (" . $manualData['status'] . ")", "integmanual", $mId, "integmanual", $mDesc, "");
 
-            // 3. Ambil Procedures yang terikat dengan Manual
             $itemSet = (new Set())->useTransactionManager()
                 ->MboSetRemote("integmanualitem")
                 ->where("integmanualnum = ?", $mNum)
@@ -871,10 +865,11 @@ class Dashboard{
                 return;
             }
 
+            // Ambil procedures lengkap dengan ownerteam
             $procDetails = (new Set())->useTransactionManager()
                 ->MboSetRemote("procedures")
                 ->whereIn("proceduresnum", $procedureNums)
-                ->MboRemote("proceduresid, proceduresnum, docname, description")
+                ->MboRemote("proceduresid, proceduresnum, docname, description, ownerteam")
                 ->getMboSet()
                 ->fetchData();
             
@@ -883,23 +878,27 @@ class Dashboard{
                 $pNum = trim($pd['proceduresnum']);
                 $pDesc = !empty($pd['docname']) ? $pd['docname'] : ($pd['description'] ?? '');
                 $procMap[$pNum] = [
-                    "id"   => (int)($pd['proceduresid'] ?? 0),
-                    "desc" => $pDesc
+                    "id"        => (int)($pd['proceduresid'] ?? 0),
+                    "desc"      => $pDesc,
+                    "ownerteam" => trim($pd['ownerteam'] ?? '')
                 ];
             }
 
             foreach ($procedureNums as $pNum) {
                 $pId   = $procMap[$pNum]['id'] ?? 0;
                 $pDesc = $procMap[$pNum]['desc'] ?? 'Procedure Document';
-                $addNode($pNum, 1, 40, "Procedure", "procedures", $pId, "procedures", $pDesc);
+                $pTeam = $procMap[$pNum]['ownerteam'] ?? '';
+                
+                // --- PERBAIKAN 2: Masukkan $pTeam saat panggil addNode ---
+                $addNode($pNum, 1, 40, "Procedure", "procedures", $pId, "procedures", $pDesc, $pTeam);
                 $links[] = ["source" => $mNum, "target" => $pNum, "label" => ["show" => true, "formatter" => "GOVERNS"]];
             }
 
-            // 4. Ambil Work Instructions
+            // Ambil Work Instructions (ikut select ownerteam)
             $wiSet = (new Set())->useTransactionManager()
                 ->MboSetRemote("workinstr")
                 ->whereIn("proceduresnum", $procedureNums)
-                ->MboRemote("workinstrid, proceduresnum, workinstrnum, workinstrname, description")
+                ->MboRemote("workinstrid, proceduresnum, workinstrnum, workinstrname, description, ownerteam")
                 ->getMboSet()
                 ->fetchData();
 
@@ -909,20 +908,23 @@ class Dashboard{
                 $pNum = trim($wi['proceduresnum']);
                 $wiId  = (int)($wi['workinstrid'] ?? 0);
                 $wiDesc = !empty($wi['workinstrname']) ? $wi['workinstrname'] : ($wi['description'] ?? '');
+                $wiTeam = trim($wi['ownerteam'] ?? '');
+                
                 if (!empty($wiNum)) {
                     $wiNums[] = $wiNum;
-                    $addNode($wiNum, 2, 28, "Work Instruction", "workinstr", $wiId, "workinstr", $wiDesc);
+                    // --- PERBAIKAN 3: Masukkan $wiTeam ---
+                    $addNode($wiNum, 2, 28, "Work Instruction", "workinstr", $wiId, "workinstr", $wiDesc, $wiTeam);
                     $links[] = ["source" => $pNum, "target" => $wiNum, "label" => ["show" => true, "formatter" => "HAS_IK"]];
                 }
             }
             $wiNums = array_unique($wiNums);
 
-            // 5. Ambil Doc Forms
+            // Ambil Doc Forms (ikut select ownerteam)
             if (!empty($wiNums)) {
                 $formSet = (new Set())->useTransactionManager()
                     ->MboSetRemote("docform")
                     ->whereIn("workinstrnum", $wiNums)
-                    ->MboRemote("docformid, workinstrnum, docformnum, docformname, description")
+                    ->MboRemote("docformid, workinstrnum, docformnum, docformname, description, ownerteam")
                     ->getMboSet()
                     ->fetchData();
 
@@ -931,8 +933,11 @@ class Dashboard{
                     $wiNum = trim($f['workinstrnum']);
                     $fId  = (int)($f['docformid'] ?? 0);
                     $fDesc = !empty($f['docformname']) ? $f['docformname'] : ($f['description'] ?? '');
+                    $fTeam = trim($f['ownerteam'] ?? '');
+                    
                     if (!empty($fNum)) {
-                        $addNode($fNum, 3, 20, "Doc Form", "docform", $fId, "docform", $fDesc);
+                        // --- PERBAIKAN 4: Masukkan $fTeam ---
+                        $addNode($fNum, 3, 20, "Doc Form", "docform", $fId, "docform", $fDesc, $fTeam);
                         $links[] = ["source" => $wiNum, "target" => $fNum, "label" => ["show" => true, "formatter" => "USES_FORM"]];
                     }
                 }
@@ -955,7 +960,8 @@ class Dashboard{
             $links = [];
             $nodeRegistry = []; 
 
-            $addNode = function($name, $category, $size, $value, $targetTable, $recordId, $ownerTable, $description = '') use (&$nodes, &$nodeRegistry) {
+            // Tambahkan parameter $ownerTeam = ''
+            $addNode = function($name, $category, $size, $value, $targetTable, $recordId, $ownerTable, $description = '', $ownerTeam = '') use (&$nodes, &$nodeRegistry) {
                 $name = trim($name);
                 if (!empty($name) && !isset($nodeRegistry[$name])) {
                     $nodeRegistry[$name] = true;
@@ -967,12 +973,12 @@ class Dashboard{
                         "target_table" => $targetTable,
                         "recordid"     => (int)$recordId,
                         "ownertable"   => $ownerTable,
+                        "ownerteam"    => trim($ownerTeam), // <-- Masuk ke JSON
                         "description"  => trim($description)
                     ];
                 }
             };
 
-            // 1. Ambil Manuals (ikut select integmanualid)
             $manuals = (new Set())->useTransactionManager()
                 ->MboSetRemote("integmanual")
                 ->MboRemote("integmanualid, integmanualnum, manualtitle, description, status")
@@ -986,7 +992,6 @@ class Dashboard{
 
             $manualNums = array_column($manuals, 'integmanualnum');
 
-            // 2. Relasi Manual -> Procedures
             $manualItems = (new Set())->useTransactionManager()
                 ->MboSetRemote("integmanualitem")
                 ->whereIn("integmanualnum", $manualNums)
@@ -994,7 +999,6 @@ class Dashboard{
                 ->getMboSet()
                 ->fetchData();
 
-            // 3. Procedures (ikut select proceduresid)
             $procedures = (new Set())->useTransactionManager()
                 ->MboSetRemote("procedures")
                 ->MboRemote("proceduresid, proceduresnum, docname, description, ownerteam")
@@ -1003,20 +1007,16 @@ class Dashboard{
 
             $procNums = array_column($procedures, 'proceduresnum');
 
-            // 4. Work Instructions (ikut select workinstrid)
             $workInstructions = [];
             if (!empty($procNums)) {
                 $workInstructions = (new Set())->useTransactionManager()
                     ->MboSetRemote("workinstr")
                     ->whereIn("proceduresnum", $procNums)
-                    ->MboRemote("workinstrid, proceduresnum, workinstrnum, workinstrname, description")
+                    ->MboRemote("workinstrid, proceduresnum, workinstrnum, workinstrname, description, ownerteam")
                     ->getMboSet()
                     ->fetchData();
             }
 
-            $wiNums = array_column($workInstructions, 'workinstrid'); // catatan: identifier name array column
-
-            // 5. Doc Forms (ikut select docformid)
             $docForms = [];
             if (!empty($workInstructions)) {
                 $wiNumList = array_column($workInstructions, 'workinstrnum');
@@ -1024,13 +1024,12 @@ class Dashboard{
                     $docForms = (new Set())->useTransactionManager()
                         ->MboSetRemote("docform")
                         ->whereIn("workinstrnum", $wiNumList)
-                        ->MboRemote("docformid, workinstrnum, docformnum, docformname, description")
+                        ->MboRemote("docformid, workinstrnum, docformnum, docformname, description, ownerteam")
                         ->getMboSet()
                         ->fetchData();
                 }
             }
 
-            // Map in-memory
             $procMap = [];
             foreach ($procedures as $p) {
                 $pNum = trim($p['proceduresnum']);
@@ -1038,7 +1037,7 @@ class Dashboard{
                 $procMap[$pNum] = [
                     "id"    => (int)($p['proceduresid'] ?? 0),
                     "desc"  => $pDesc,
-                    "owner" => trim($p['ownerteam'] ?? '')
+                    "team"  => trim($p['ownerteam'] ?? '')
                 ];
             }
 
@@ -1048,10 +1047,12 @@ class Dashboard{
                 $wiNum = trim($wi['workinstrnum']);
                 $wiId  = (int)($wi['workinstrid'] ?? 0);
                 $wiDesc = !empty($wi['workinstrname']) ? $wi['workinstrname'] : ($wi['description'] ?? '');
+                $wiTeam = trim($wi['ownerteam'] ?? '');
                 $wiMap[$pNum][] = [
                     "id"   => $wiId,
                     "num"  => $wiNum,
-                    "desc" => $wiDesc
+                    "desc" => $wiDesc,
+                    "team" => $wiTeam
                 ];
             }
 
@@ -1061,19 +1062,20 @@ class Dashboard{
                 $fNum = trim($f['docformnum']);
                 $fId  = (int)($f['docformid'] ?? 0);
                 $fDesc = !empty($f['docformname']) ? $f['docformname'] : ($f['description'] ?? '');
+                $fTeam = trim($f['ownerteam'] ?? '');
                 $formMap[$wiNum][] = [
                     "id"   => $fId,
                     "num"  => $fNum,
-                    "desc" => $fDesc
+                    "desc" => $fDesc,
+                    "team" => $fTeam
                 ];
             }
 
-            // Bangun Nodes & Links
             foreach ($manuals as $m) {
                 $mNum = trim($m['integmanualnum']);
                 $mId  = (int)($m['integmanualid'] ?? 0);
                 $mDesc = $m['manualtitle'] . (!empty($m['description']) ? ' - ' . $m['description'] : '');
-                $addNode($mNum, 0, 55, "Manual: " . ($m['manualtitle'] ?? ''), "integmanual", $mId, "integmanual", $mDesc);
+                $addNode($mNum, 0, 55, "Manual: " . ($m['manualtitle'] ?? ''), "integmanual", $mId, "integmanual", $mDesc, "");
             }
 
             foreach ($manualItems as $item) {
@@ -1082,7 +1084,8 @@ class Dashboard{
                 if (!empty($mNum) && !empty($pNum)) {
                     $pId   = $procMap[$pNum]['id'] ?? 0;
                     $pDesc = $procMap[$pNum]['desc'] ?? 'Procedure Document';
-                    $addNode($pNum, 1, 40, "Procedure", "procedures", $pId, "procedures", $pDesc);
+                    $pTeam = $procMap[$pNum]['team'] ?? '';
+                    $addNode($pNum, 1, 40, "Procedure", "procedures", $pId, "procedures", $pDesc, $pTeam);
                     $links[] = [
                         "source" => $mNum,
                         "target" => $pNum,
@@ -1095,12 +1098,12 @@ class Dashboard{
                 $pNum = trim($p['proceduresnum']);
                 $pId   = $procMap[$pNum]['id'] ?? 0;
                 $pDesc = $procMap[$pNum]['desc'] ?? 'Procedure Document';
-                $addNode($pNum, 1, 40, "Procedure", "procedures", $pId, "procedures", $pDesc);
+                $pTeam = $procMap[$pNum]['team'] ?? '';
+                $addNode($pNum, 1, 40, "Procedure", "procedures", $pId, "procedures", $pDesc, $pTeam);
 
-                $ownerTeam = $procMap[$pNum]['owner'] ?? '';
+                $ownerTeam = $pTeam;
                 if (!empty($ownerTeam)) {
-                    // Catatan: Team decree menggunakan teamdecreenum / recordid opsional jika ada, default 0 jika tidak dicari
-                    $addNode($ownerTeam, 4, 32, "Team Decree", "teamdecree", 0, "teamdecree", "Owner Team / Decree: " . $ownerTeam);
+                    $addNode($ownerTeam, 4, 32, "Team Decree", "teamdecree", 0, "teamdecree", "Owner Team / Decree: " . $ownerTeam, $ownerTeam);
                     $links[] = [
                         "source" => $ownerTeam,
                         "target" => $pNum,
@@ -1110,25 +1113,19 @@ class Dashboard{
 
                 if (isset($wiMap[$pNum])) {
                     foreach ($wiMap[$pNum] as $wi) {
-                        $wiId   = $wi['id'];
-                        $wiNum  = $wi['num'];
-                        $wiDesc = $wi['desc'];
-                        $addNode($wiNum, 2, 28, "Work Instruction", "workinstr", $wiId, "workinstr", $wiDesc);
+                        $addNode($wi['num'], 2, 28, "Work Instruction", "workinstr", $wi['id'], "workinstr", $wi['desc'], $wi['team']);
                         $links[] = [
                             "source" => $pNum,
-                            "target" => $wiNum,
+                            "target" => $wi['num'],
                             "label" => ["show" => true, "formatter" => "HAS_IK"]
                         ];
 
-                        if (isset($formMap[$wiNum])) {
-                            foreach ($formMap[$wiNum] as $f) {
-                                $fId   = $f['id'];
-                                $fNum  = $f['num'];
-                                $fDesc = $f['desc'];
-                                $addNode($fNum, 3, 20, "Doc Form", "docform", $fId, "docform", $fDesc);
+                        if (isset($formMap[$wi['num']])) {
+                            foreach ($formMap[$wi['num']] as $f) {
+                                $addNode($f['num'], 3, 20, "Doc Form", "docform", $f['id'], "docform", $f['desc'], $f['team']);
                                 $links[] = [
-                                    "source" => $wiNum,
-                                    "target" => $fNum,
+                                    "source" => $wi['num'],
+                                    "target" => $f['num'],
                                     "label" => ["show" => true, "formatter" => "USES_FORM"]
                                 ];
                             }
