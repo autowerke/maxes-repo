@@ -2260,8 +2260,11 @@ a:hover {
 	left: 0;
 	width: 100%;
 	height: 100%;
+	
 	background-image: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20"><rect x="0" y="0" width="19.5" height="19.5" fill="none" stroke="%23555" stroke-dasharray="1 2" stroke-width="0.5"/></svg>');
 	background-size: 30px 30px;
+	
+
 	opacity: .3;
 	z-index: 0;
 	border-bottom-left-radius: 20px
@@ -2291,7 +2294,7 @@ a:hover {
 	position: relative;
 	z-index: 2 !important;
 	background-color: #f5f8fa !important;
-	box-shadow: 2px 0 29px rgb(16 22 26 / .09)
+	box-shadow: 2px 0 29px rgb(16 22 26 / .1)
 }
 
 #sidebarmenu::before {
@@ -2299,7 +2302,18 @@ a:hover {
 	position: absolute;
 	inset: 0;
 	z-index: 0;
-	background: #fff;
+	background:
+        linear-gradient(
+            to bottom,
+            rgba(255, 255, 255, 0.5) 0%,
+			rgba(255, 255, 255, 0.9) 25%,
+            rgba(255, 255, 255, 0.9) 75%,
+            rgba(255, 255, 255, 0.5) 90%
+        ),
+        url('../img/ptr_diagonal2.png');
+
+    background-repeat: repeat;
+    background-position: center;
 	box-shadow: inset 0 0 0 1px rgb(0 0 0 / .04);
 	pointer-events: none
 }

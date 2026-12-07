@@ -5,7 +5,6 @@
 		<?php
 			include ("../../../applications/ui/ui.php");
 			?>
-		<link href="style.css" rel="stylesheet">
 	</head>
 	<body id="page-top" xboset="mxsworkflow"  data-appkeynum = "wfname">
 		<div id="wrapper">

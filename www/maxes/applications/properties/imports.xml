@@ -386,6 +386,9 @@
 	<path id="mxsworkflow">
 		<url type="script" path="/ui/configuration/workflow/">applications/ui/configuration/workflow/mxsworkflow.min.js</url>
 	</path>
+	<path id="mxsworkflow-css">
+		<url type="css" path="/ui/configuration/workflow/">/ui/configuration/workflow/style.css</url>
+	</path>
 	<path id="attributevalue">
 		<url type="script" path="/ui/configuration/attributevalue/">applications/ui/configuration/attributevalue/attributevalue.min.js</url>
 	</path>

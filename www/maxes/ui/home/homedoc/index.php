@@ -247,6 +247,10 @@
 																</div>
 															</div>
 														</div>
+														
+													</div>
+													<div class="row eatfix">
+														<hr>
 													</div>
 												</div>
 											</div>
