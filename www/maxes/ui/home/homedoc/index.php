@@ -234,9 +234,18 @@
 															<table id="foundryDataTable" class="table table-sm table-hover table-bordered display" width="100%"></table>
 														</div>
 													</div>
-													<div class="row eatfix mt-3">
+													<div class="row eatfix mt-3"
+														style="
+															background-image:url('../../../img/ptr_diagonal2.png');
+															background-repeat:repeat;
+															background-position:center;
+															border-top:1px solid rgb(200,200,200);
+															border-bottom:1px solid rgb(200,200,200);
+															box-shadow: inset 0 0 10px rgb(200 200 200 / .9);
+															
+														">
 														<div class="col-md-12">
-															<div class="card foundry-card">
+															<div class="card foundry-card" style="margin:10px">
 																<div class="card-header foundry-card-header d-flex flex-row align-items-center justify-content-between py-2">
 																	<div class="d-flex align-items-center">
 																		<div class="foundry-header-icon mr-2 text-primary"> <i class="fas fa-paperclip fa-xs"></i> </div>
